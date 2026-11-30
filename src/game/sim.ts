@@ -192,12 +192,30 @@ export function build(s: State, kind: PieceKind): boolean {
   const [dx, dz] = DIRS[dir]!;
   const cx = cellOf(p.x - dx * 0.6), cz = cellOf(p.z - dz * 0.6);
   const level = levelOf(p.y);
-  const x = kind === "wall" ? cx + dx * GRID / 2 : cx + dx * GRID;
-  const z = kind === "wall" ? cz + dz * GRID / 2 : cz + dz * GRID;
-  if (s.pieces.some((o) => o.alive && o.kind === kind && Math.abs(o.x - x) < 0.1 && Math.abs(o.z - z) < 0.1 && o.level === level)) return false;
+  let x = kind === "wall" ? cx + dx * GRID / 2 : cx + dx * GRID;
+  let z = kind === "wall" ? cz + dz * GRID / 2 : cz + dz * GRID;
+  let buildLevel = level;
+
+  // Holding the ramp control extends one continuous staircase forward and upward.
+  if (kind === "ramp") {
+    const chain = s.pieces
+      .filter((o) => o.alive && o.kind === "ramp" && o.dir === dir &&
+        Math.abs((o.x - x) * -dz + (o.z - z) * dx) < 0.15 &&
+        (o.x - x) * dx + (o.z - z) * dz >= -0.1)
+      .sort((a, b) => ((b.x - x) * dx + (b.z - z) * dz) - ((a.x - x) * dx + (a.z - z) * dz));
+    const last = chain[0];
+    if (last) {
+      x = last.x + dx * GRID;
+      z = last.z + dz * GRID;
+      buildLevel = last.level + 1;
+    }
+    if (buildLevel > 12) return false;
+  }
+
+  if (s.pieces.some((o) => o.alive && o.kind === kind && Math.abs(o.x - x) < 0.1 && Math.abs(o.z - z) < 0.1 && o.level === buildLevel)) return false;
   const slot = s.pieces.find((o) => !o.alive);
   if (!slot) return false;
-  Object.assign(slot, { kind, x, z, level, dir, hp: PIECE_HP, alive: true, map: false });
+  Object.assign(slot, { kind, x, z, level: buildLevel, dir, hp: PIECE_HP, alive: true, map: false });
   if (!s.infinite) s.wood -= BUILD_COST;
   s.rev++;
   return true;
