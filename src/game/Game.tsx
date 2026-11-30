@@ -1,7 +1,10 @@
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { createState, step, alive, build, GRID, BUILD_COST as WALL_COST, LEVEL_H, WEAPONS, startReload, type State, type Input } from "./sim";
+import {
+  createState, step, alive, build, nearChest, openChest, selectSlot, startReload,
+  GRID, LEVEL_H, BUILD_COST, WEAPONS, DIRS, type State, type Input, type Mode, type WeaponId, type PieceKind,
+} from "./sim";
 
 // Feel constants
 const CAM_DIST = 4.2;
@@ -9,20 +12,34 @@ const CAM_HEIGHT = 2.1;
 const SHOULDER = 0.9;
 const MOUSE_SENS = 0.0025;
 const TOUCH_SENS = 0.006;
-const AIM_ASSIST = 0.12; // radians cone for mobile assist
+const AIM_ASSIST = 0.12;
 
-const input: Input & { keys: Set<string>; joy: { x: number; y: number }; yaw: number; pitch: number; touchFire: boolean; mouseFire: boolean; touch: boolean } = {
-  mx: 0, mz: 0, ax: 0, ay: 0, az: 1, firing: false, jump: false, keys: new Set(), joy: { x: 0, y: 0 }, yaw: 0, pitch: 0.15, touchFire: false, mouseFire: false, touch: false,
+const WEAPON_ICON: Record<WeaponId, string> = { pickaxe: "⛏️", rifle: "🔫", shotgun: "💥", sniper: "🎯" };
+const WEAPON_COLOR: Record<WeaponId, string> = { pickaxe: "#9aa0a6", rifle: "#3b82f6", shotgun: "#a855f7", sniper: "#f59e0b" };
+const MODES: { id: Mode; name: string; desc: string }[] = [
+  { id: "normal", name: "Normal", desc: "12 jogadores · zona · baús" },
+  { id: "criativo", name: "Modo Plano", desc: "Mapa liso · construção infinita" },
+  { id: "x1", name: "1x1 contra Bot", desc: "Arena · você vs 1 bot" },
+];
+
+const input: Input & { keys: Set<string>; joy: { x: number; y: number }; yaw: number; pitch: number; touchFire: boolean; mouseFire: boolean; touch: boolean; jumpBtn: boolean } = {
+  mx: 0, mz: 0, ax: 0, ay: 0, az: 1, firing: false, jump: false, keys: new Set(), joy: { x: 0, y: 0 }, yaw: 0, pitch: 0.15, touchFire: false, mouseFire: false, touch: false, jumpBtn: false,
 };
 
-function grassTexture() {
+function grassTexture(flat: boolean) {
   const c = document.createElement("canvas"); c.width = c.height = 128;
-  const g = c.getContext("2d")!; g.fillStyle = "#6f9a3c"; g.fillRect(0, 0, 128, 128);
-  for (let i = 0; i < 1500; i++) { g.fillStyle = `hsl(${80 + Math.random() * 25},${40 + Math.random() * 20}%,${28 + Math.random() * 18}%)`; g.fillRect(Math.random() * 128, Math.random() * 128, 2, 2); }
-  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(40, 40); t.colorSpace = THREE.SRGBColorSpace; return t;
+  const g = c.getContext("2d")!;
+  if (flat) {
+    g.fillStyle = "#7fb5e6"; g.fillRect(0, 0, 128, 128); g.strokeStyle = "#5d97cf"; g.lineWidth = 3; g.strokeRect(0, 0, 128, 128);
+  } else {
+    g.fillStyle = "#6f9a3c"; g.fillRect(0, 0, 128, 128);
+    for (let i = 0; i < 1500; i++) { g.fillStyle = `hsl(${80 + Math.random() * 25},${40 + Math.random() * 20}%,${28 + Math.random() * 18}%)`; g.fillRect(Math.random() * 128, Math.random() * 128, 2, 2); }
+  }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(flat ? 37.5 : 40, flat ? 37.5 : 40); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
 
 const dummy = new THREE.Object3D();
+const tmpColor = new THREE.Color();
 function useInstances(count: number, fill: (i: number, o: THREE.Object3D) => void, deps: unknown[]) {
   const ref = useRef<THREE.InstancedMesh>(null);
   useLayoutEffect(() => {
@@ -34,13 +51,49 @@ function useInstances(count: number, fill: (i: number, o: THREE.Object3D) => voi
   return ref;
 }
 
-function Soldier({ color, refCb }: { color: string; refCb: (g: THREE.Group | null) => void }) {
-  return (
-    <group ref={refCb}>
-      <mesh position={[0, 0.85, 0]}><capsuleGeometry args={[0.32, 0.8, 2, 6]} /><meshLambertMaterial color={color} /></mesh>
-      <mesh position={[0, 1.62, 0]}><sphereGeometry args={[0.24, 8, 6]} /><meshLambertMaterial color="#e0b28a" /></mesh>
-      <mesh position={[0.28, 1.1, 0.4]}><boxGeometry args={[0.1, 0.14, 0.85]} /><meshLambertMaterial color="#222" /></mesh>
+function WeaponModel({ w }: { w: WeaponId }) {
+  if (w === "pickaxe") return (
+    <group position={[0.35, 1.05, 0.3]} rotation={[0.6, 0, 0]}>
+      <mesh><boxGeometry args={[0.07, 0.07, 0.9]} /><meshLambertMaterial color="#7a4f2a" /></mesh>
+      <mesh position={[0, 0, 0.45]}><boxGeometry args={[0.6, 0.1, 0.1]} /><meshLambertMaterial color="#9aa0a6" /></mesh>
     </group>
+  );
+  const len = w === "sniper" ? 1.2 : w === "shotgun" ? 0.75 : 0.9;
+  return <mesh position={[0.3, 1.1, 0.4]}><boxGeometry args={[0.1, 0.15, len]} /><meshLambertMaterial color={WEAPON_COLOR[w]} /></mesh>;
+}
+
+function Soldier({ color, weapon, refCb }: { color: string; weapon: WeaponId; refCb?: (g: THREE.Group | null) => void }) {
+  return (
+    <group ref={refCb ?? null}>
+      <mesh position={[-0.15, 0.4, 0]}><boxGeometry args={[0.22, 0.8, 0.26]} /><meshLambertMaterial color="#2d3748" /></mesh>
+      <mesh position={[0.15, 0.4, 0]}><boxGeometry args={[0.22, 0.8, 0.26]} /><meshLambertMaterial color="#2d3748" /></mesh>
+      <mesh position={[0, 1.15, 0]}><boxGeometry args={[0.62, 0.75, 0.36]} /><meshLambertMaterial color={color} /></mesh>
+      <mesh position={[0, 1.15, -0.25]}><boxGeometry args={[0.45, 0.5, 0.18]} /><meshLambertMaterial color="#5b4636" /></mesh>
+      <mesh position={[0, 1.75, 0]}><sphereGeometry args={[0.25, 10, 8]} /><meshLambertMaterial color="#e0b28a" /></mesh>
+      <mesh position={[0, 1.88, -0.02]}><sphereGeometry args={[0.27, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2]} /><meshLambertMaterial color="#1f2937" /></mesh>
+      <WeaponModel w={weapon} />
+    </group>
+  );
+}
+
+function Lobby({ yaw }: { yaw: React.MutableRefObject<number> }) {
+  const g = useRef<THREE.Group>(null);
+  const { camera } = useThree();
+  useEffect(() => { camera.position.set(0, 1.6, 4.6); camera.lookAt(0, 1.1, 0); }, [camera]);
+  useFrame(({ clock }) => {
+    if (!g.current) return;
+    g.current.rotation.y += (yaw.current - g.current.rotation.y) * 0.2;
+    g.current.position.y = Math.sin(clock.elapsedTime * 2) * 0.03;
+  });
+  return (
+    <>
+      <color attach="background" args={["#1d4ed8"]} />
+      <hemisphereLight args={["#dbeafe", "#1e3a8a", 1.4]} />
+      <directionalLight position={[3, 5, 4]} intensity={1.6} />
+      <mesh position={[0, -0.1, 0]}><cylinderGeometry args={[1.3, 1.4, 0.2, 32]} /><meshLambertMaterial color="#60a5fa" emissive="#1e40af" emissiveIntensity={0.4} /></mesh>
+      <mesh position={[0, -0.21, 0]} rotation-x={-Math.PI / 2}><ringGeometry args={[1.5, 1.7, 48]} /><meshBasicMaterial color="#93c5fd" /></mesh>
+      <group ref={g}><Soldier color="#f08a24" weapon="pickaxe" /></group>
+    </>
   );
 }
 
@@ -49,7 +102,7 @@ function World({ s, onHud }: { s: State; onHud: () => void }) {
   const player = useRef<THREE.Group | null>(null);
   const bots = useRef<(THREE.Group | null)[]>([]);
   const zone = useRef<THREE.Mesh>(null);
-  const tex = useMemo(grassTexture, []);
+  const tex = useMemo(() => grassTexture(s.mode !== "normal"), [s]);
   const hudT = useRef(0);
   const ready = useRef(false);
   const camTarget = useMemo(() => new THREE.Vector3(), []);
@@ -64,7 +117,13 @@ function World({ s, onHud }: { s: State; onHud: () => void }) {
   const crate = useInstances(crates.length, (i, o) => { const t = crates[i]!; o.position.set(t.x, 0.9, t.z); }, [s]);
   const bullets = useRef<THREE.InstancedMesh>(null);
   const walls = useRef<THREE.InstancedMesh>(null);
+  const floors = useRef<THREE.InstancedMesh>(null);
+  const ramps = useRef<THREE.InstancedMesh>(null);
   const picks = useRef<THREE.InstancedMesh>(null);
+  const chests = useRef<THREE.InstancedMesh>(null);
+  const drops = useRef<THREE.InstancedMesh>(null);
+  const weaponGroup = useRef<THREE.Group>(null);
+  const RAMP_LEN = Math.hypot(GRID, LEVEL_H), RAMP_TILT = -Math.atan2(LEVEL_H, GRID);
 
   useFrame((_, d) => {
     const dt = Math.min(d, 0.05);
@@ -74,42 +133,60 @@ function World({ s, onHud }: { s: State; onHud: () => void }) {
     const y = input.yaw, fx = Math.sin(y), fz = Math.cos(y), rx = -fz, rz = fx;
     input.mx = fx * fwd + rx * side; input.mz = fz * fwd + rz * side;
     const p = s.player;
-    let ax = fx, az = fz;
+    const cp = Math.cos(input.pitch);
+    look.set(p.x + fx * 10 + rx * SHOULDER, p.y + 1.4 - Math.sin(input.pitch) * 4, p.z + fz * 10 + rz * SHOULDER);
+    let ax = look.x - p.x, ay = look.y - (p.y + 1.1), az = look.z - p.z;
     if (input.touch) {
       let best = AIM_ASSIST;
       for (const b of s.bots) {
         if (!b.alive) continue;
-        const dx = b.x - p.x, dz = b.z - p.z, dist = Math.hypot(dx, dz); if (dist > 30) continue;
+        const dx = b.x - p.x, dz = b.z - p.z; if (Math.hypot(dx, dz) > 30) continue;
         let da = Math.atan2(dx, dz) - y; da = Math.atan2(Math.sin(da), Math.cos(da));
-        if (Math.abs(da) < best) { best = Math.abs(da); ax = dx; az = dz; }
+        if (Math.abs(da) < best) { best = Math.abs(da); ax = dx; ay = b.y - p.y - 0.2; az = dz; }
       }
     }
-    input.ax = ax; input.az = az;
+    input.ax = ax; input.ay = ay; input.az = az;
     input.firing = input.touchFire || input.mouseFire;
+    input.jump = k.has(" ") || input.jumpBtn;
     step(s, dt, input);
-    p.yaw = Math.atan2(ax, az);
 
-    if (player.current) { player.current.position.set(p.x, 0, p.z); player.current.rotation.y = y; player.current.visible = p.alive; }
-    s.bots.forEach((b, i) => { const g = bots.current[i]; if (g) { g.position.set(b.x, 0, b.z); g.rotation.y = b.yaw; g.visible = b.alive; } });
+    if (player.current) { player.current.position.set(p.x, p.y, p.z); player.current.rotation.y = y; player.current.visible = p.alive; }
+    if (weaponGroup.current) weaponGroup.current.rotation.x = s.swing > 0 ? Math.sin((s.swing / 0.25) * Math.PI) * 1.2 : 0;
+    s.bots.forEach((b, i) => { const g = bots.current[i]; if (g) { g.position.set(b.x, b.y, b.z); g.rotation.y = b.yaw; g.visible = b.alive; } });
     const bm = bullets.current;
-    if (bm) { s.bullets.forEach((b, i) => { dummy.position.set(b.x, 1.1, b.z); dummy.rotation.set(0, Math.atan2(b.vx, b.vz), 0); dummy.scale.setScalar(b.active ? 1 : 0); dummy.updateMatrix(); bm.setMatrixAt(i, dummy.matrix); }); bm.instanceMatrix.needsUpdate = true; }
-    const wm = walls.current;
-    if (wm) { s.pieces.forEach((w, i) => { dummy.position.set(w.x, w.level * LEVEL_H + 1.6, w.z); dummy.rotation.set(0, w.dir % 2 === 0 ? 0 : Math.PI / 2, 0); dummy.scale.setScalar(w.alive && w.kind === "wall" ? 1 : 0); dummy.updateMatrix(); wm.setMatrixAt(i, dummy.matrix); }); wm.instanceMatrix.needsUpdate = true; }
+    if (bm) { s.bullets.forEach((b, i) => { dummy.position.set(b.x, b.y, b.z); dummy.rotation.set(0, Math.atan2(b.vx, b.vz), 0); dummy.scale.setScalar(b.active ? 1 : 0); dummy.updateMatrix(); bm.setMatrixAt(i, dummy.matrix); }); bm.instanceMatrix.needsUpdate = true; }
+    const meshes: [THREE.InstancedMesh | null, PieceKind][] = [[walls.current, "wall"], [floors.current, "floor"], [ramps.current, "ramp"]];
+    for (const [m, kind] of meshes) {
+      if (!m) continue;
+      s.pieces.forEach((pc, i) => {
+        const show = pc.alive && pc.kind === kind;
+        const base = pc.level * LEVEL_H;
+        if (kind === "wall") { dummy.position.set(pc.x, base + LEVEL_H / 2, pc.z); dummy.rotation.set(0, pc.dir % 2 === 0 ? 0 : Math.PI / 2, 0); }
+        else if (kind === "floor") { dummy.position.set(pc.x, base - 0.05, pc.z); dummy.rotation.set(0, 0, 0); }
+        else { dummy.position.set(pc.x, base + LEVEL_H / 2, pc.z); dummy.rotation.set(RAMP_TILT, (pc.dir * Math.PI) / 2, 0, "YXZ"); }
+        dummy.scale.setScalar(show ? 1 : 0); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix);
+        if (show) { const hpk = Math.max(0.35, pc.hp / 220); m.setColorAt(i, tmpColor.set(pc.map ? "#b98b5a" : "#5ba8e8").multiplyScalar(0.6 + hpk * 0.4)); }
+      });
+      m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    }
     const pm = picks.current;
     if (pm) { s.pickups.forEach((pk, i) => { dummy.position.set(pk.x, 0.5, pk.z); dummy.rotation.set(0, s.t * 2, 0); dummy.scale.setScalar(pk.taken ? 0 : 1); dummy.updateMatrix(); pm.setMatrixAt(i, dummy.matrix); }); pm.instanceMatrix.needsUpdate = true; }
-    if (zone.current) { zone.current.position.set(s.zone.x, 0, s.zone.z); zone.current.scale.set(s.zone.r, 1, s.zone.r); }
+    const cm = chests.current;
+    if (cm) { s.chests.forEach((c, i) => { dummy.position.set(c.x, 0.4, c.z); dummy.rotation.set(0, 0, 0); dummy.scale.set(1, c.open ? 0.5 : 1, 1); dummy.updateMatrix(); cm.setMatrixAt(i, dummy.matrix); cm.setColorAt(i, tmpColor.set(c.open ? "#6b5a2e" : "#f5c542")); }); cm.instanceMatrix.needsUpdate = true; if (cm.instanceColor) cm.instanceColor.needsUpdate = true; }
+    const dm = drops.current;
+    if (dm) { for (let i = 0; i < 40; i++) { const dr = s.drops[i]; const show = !!dr && !dr.taken; dummy.position.set(dr?.x ?? 0, (dr?.y ?? 0) + 0.6 + Math.sin(s.t * 3 + i) * 0.1, dr?.z ?? 0); dummy.rotation.set(0, s.t * 2, 0); dummy.scale.setScalar(show ? 1 : 0); dummy.updateMatrix(); dm.setMatrixAt(i, dummy.matrix); if (dr) dm.setColorAt(i, tmpColor.set(WEAPON_COLOR[dr.w])); } dm.instanceMatrix.needsUpdate = true; if (dm.instanceColor) dm.instanceColor.needsUpdate = true; }
+    if (zone.current) { zone.current.visible = s.zone.on; zone.current.position.set(s.zone.x, 0, s.zone.z); zone.current.scale.set(s.zone.r, 1, s.zone.r); }
 
-    // Over-the-shoulder camera
-    const cp = Math.cos(input.pitch);
-    camTarget.set(p.x - fx * CAM_DIST * cp + rx * SHOULDER, CAM_HEIGHT + Math.sin(input.pitch) * CAM_DIST, p.z - fz * CAM_DIST * cp + rz * SHOULDER);
+    camTarget.set(p.x - fx * CAM_DIST * cp + rx * SHOULDER, p.y + CAM_HEIGHT + Math.sin(input.pitch) * CAM_DIST, p.z - fz * CAM_DIST * cp + rz * SHOULDER);
     camera.position.lerp(camTarget, 1 - Math.exp(-18 * dt));
-    look.set(p.x + fx * 10 + rx * SHOULDER, 1.4 - Math.sin(input.pitch) * 4, p.z + fz * 10 + rz * SHOULDER);
     camera.lookAt(look);
 
     hudT.current += dt; if (hudT.current > 0.2) { hudT.current = 0; onHud(); }
     if (!ready.current) { ready.current = true; document.getElementById("game-wrap")?.setAttribute("data-scene-ready", "1"); }
   });
 
+  const n = s.pieces.length;
+  const cur = s.inv[s.slot] ?? "pickaxe";
   return (
     <>
       <color attach="background" args={["#a9d8ef"]} />
@@ -117,16 +194,22 @@ function World({ s, onHud }: { s: State; onHud: () => void }) {
       <hemisphereLight args={["#fff4dc", "#4a6b2a", 1.1]} />
       <directionalLight position={[30, 50, 20]} intensity={1.8} color="#ffe6b8" />
       <mesh rotation-x={-Math.PI / 2}><planeGeometry args={[150, 150]} /><meshLambertMaterial map={tex} /></mesh>
-      <mesh rotation-x={-Math.PI / 2} position-y={-0.05}><planeGeometry args={[400, 400]} /><meshLambertMaterial color="#e7d29a" /></mesh>
-      <instancedMesh ref={trunk} args={[undefined, undefined, trees.length]}><cylinderGeometry args={[0.2, 0.3, 2, 5]} /><meshLambertMaterial color="#6b4423" /></instancedMesh>
-      <instancedMesh ref={leaf} args={[undefined, undefined, trees.length]}><coneGeometry args={[1, 3.2, 6]} /><meshLambertMaterial color="#2f6b2a" flatShading /></instancedMesh>
-      <instancedMesh ref={rock} args={[undefined, undefined, rocks.length]}><dodecahedronGeometry args={[1, 0]} /><meshLambertMaterial color="#8a8a82" flatShading /></instancedMesh>
-      <instancedMesh ref={crate} args={[undefined, undefined, crates.length]}><boxGeometry args={[1.8, 1.8, 1.8]} /><meshLambertMaterial color="#a8743d" /></instancedMesh>
-      <instancedMesh ref={picks} args={[undefined, undefined, s.pickups.length]}><boxGeometry args={[0.6, 0.6, 0.6]} /><meshLambertMaterial color="#fff" emissive="#e33" emissiveIntensity={0.4} /></instancedMesh>
-      <instancedMesh ref={walls} args={[undefined, undefined, s.pieces.length]}><boxGeometry args={[GRID, 3.2, 0.25]} /><meshLambertMaterial color="#c08a4a" emissive="#3a2410" /></instancedMesh>
+      <mesh rotation-x={-Math.PI / 2} position-y={-0.05}><planeGeometry args={[400, 400]} /><meshLambertMaterial color={s.mode === "normal" ? "#e7d29a" : "#5d97cf"} /></mesh>
+      {trees.length > 0 && <instancedMesh ref={trunk} args={[undefined, undefined, trees.length]}><cylinderGeometry args={[0.2, 0.3, 2, 5]} /><meshLambertMaterial color="#6b4423" /></instancedMesh>}
+      {trees.length > 0 && <instancedMesh ref={leaf} args={[undefined, undefined, trees.length]}><coneGeometry args={[1, 3.2, 6]} /><meshLambertMaterial color="#2f6b2a" flatShading /></instancedMesh>}
+      {rocks.length > 0 && <instancedMesh ref={rock} args={[undefined, undefined, rocks.length]}><dodecahedronGeometry args={[1, 0]} /><meshLambertMaterial color="#8a8a82" flatShading /></instancedMesh>}
+      {crates.length > 0 && <instancedMesh ref={crate} args={[undefined, undefined, crates.length]}><boxGeometry args={[1.8, 1.8, 1.8]} /><meshLambertMaterial color="#a8743d" /></instancedMesh>}
+      {s.pickups.length > 0 && <instancedMesh ref={picks} args={[undefined, undefined, s.pickups.length]}><boxGeometry args={[0.6, 0.6, 0.6]} /><meshLambertMaterial color="#fff" emissive="#e33" emissiveIntensity={0.4} /></instancedMesh>}
+      {s.chests.length > 0 && <instancedMesh ref={chests} args={[undefined, undefined, s.chests.length]}><boxGeometry args={[1.1, 0.8, 0.7]} /><meshLambertMaterial color="#fff" emissive="#4a3500" /></instancedMesh>}
+      <instancedMesh ref={drops} args={[undefined, undefined, 40]} frustumCulled={false}><boxGeometry args={[0.25, 0.25, 0.9]} /><meshLambertMaterial color="#fff" emissive="#333" /></instancedMesh>
+      <instancedMesh ref={walls} args={[undefined, undefined, n]} frustumCulled={false}><boxGeometry args={[GRID, LEVEL_H, 0.25]} /><meshLambertMaterial color="#fff" /></instancedMesh>
+      <instancedMesh ref={floors} args={[undefined, undefined, n]} frustumCulled={false}><boxGeometry args={[GRID, 0.2, GRID]} /><meshLambertMaterial color="#fff" /></instancedMesh>
+      <instancedMesh ref={ramps} args={[undefined, undefined, n]} frustumCulled={false}><boxGeometry args={[GRID, 0.2, RAMP_LEN]} /><meshLambertMaterial color="#fff" /></instancedMesh>
       <instancedMesh ref={bullets} args={[undefined, undefined, s.bullets.length]} frustumCulled={false}><boxGeometry args={[0.06, 0.06, 0.8]} /><meshBasicMaterial color="#ffd54a" /></instancedMesh>
-      <Soldier color="#f08a24" refCb={(g) => { player.current = g; }} />
-      {s.bots.map((b, i) => <Soldier key={b.id} color={["#3b7bbf", "#7d3fa8", "#c23b3b", "#2f8f7a"][i % 4]!} refCb={(g) => { bots.current[i] = g; }} />)}
+      <group ref={(g) => { player.current = g; }}>
+        <group ref={weaponGroup} position={[0, 0, 0]}><Soldier color="#f08a24" weapon={cur} /></group>
+      </group>
+      {s.bots.map((b, i) => <Soldier key={b.id} weapon="rifle" color={["#3b7bbf", "#7d3fa8", "#c23b3b", "#2f8f7a"][i % 4]!} refCb={(g) => { bots.current[i] = g; }} />)}
       <mesh ref={zone}><cylinderGeometry args={[1, 1, 40, 40, 1, true]} /><meshBasicMaterial color="#3fa9ff" transparent opacity={0.25} side={THREE.DoubleSide} depthWrite={false} fog={false} /></mesh>
     </>
   );
@@ -153,91 +236,139 @@ function Joystick() {
 
 function Btn({ label, className, onDown, onUp, children }: { label: string; className: string; onDown: () => void; onUp?: () => void; children: React.ReactNode }) {
   return (
-    <button aria-label={label} className={`absolute touch-none rounded-full border-4 border-white/60 text-white active:scale-95 ${className}`}
+    <button aria-label={label} className={`touch-none rounded-full border-2 border-white/60 text-white active:scale-95 ${className}`}
       onPointerDown={(e) => { e.stopPropagation(); if (e.pointerType !== "mouse") input.touch = true; onDown(); }}
       onPointerUp={onUp} onPointerCancel={onUp}>{children}</button>
   );
 }
 
 export default function Game() {
-  const [seed, setSeed] = useState(1);
-  const s = useMemo(() => createState(), [seed]);
-  const [, tick] = useState(0);
+  const [mode, setMode] = useState<Mode>("normal");
+  const [run, setRun] = useState(0);
   const [started, setStarted] = useState(false);
+  const s = useMemo(() => createState(mode), [mode, run]);
+  const [, tick] = useState(0);
   const look = useRef<{ id: number; x: number; y: number } | null>(null);
+  const lobbyYaw = useRef(0);
+  const lobbyDrag = useRef<{ id: number; x: number } | null>(null);
 
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       const key = e.key.toLowerCase(); input.keys.add(key); input.touch = false;
+      if (!started) return;
       if (key === "r") startReload(s);
-      if (key === "q" || key === "f") build(s, "wall");
+      if (key === "q" || key === "z") build(s, "wall");
+      if (key === "x") build(s, "floor");
+      if (key === "c") build(s, "ramp");
+      if (key === "e") openChest(s);
+      if (key >= "1" && key <= "4") selectSlot(s, Number(key) - 1);
+      tick((n) => n + 1);
     };
     const up = (e: KeyboardEvent) => input.keys.delete(e.key.toLowerCase());
-    const mm = (e: MouseEvent) => { if (document.pointerLockElement) { input.yaw -= e.movementX * MOUSE_SENS; input.pitch = Math.max(-0.3, Math.min(0.9, input.pitch + e.movementY * MOUSE_SENS)); } };
+    const mm = (e: MouseEvent) => { if (document.pointerLockElement) { input.yaw -= e.movementX * MOUSE_SENS; input.pitch = Math.max(-0.5, Math.min(0.9, input.pitch + e.movementY * MOUSE_SENS)); } };
     window.addEventListener("keydown", down); window.addEventListener("keyup", up); window.addEventListener("mousemove", mm);
     return () => { window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); window.removeEventListener("mousemove", mm); };
-  }, [s]);
+  }, [s, started]);
 
-  useEffect(() => { if (s.status !== "playing" && document.pointerLockElement) document.exitPointerLock(); });
+  useEffect(() => { if ((!started || s.status !== "playing") && document.pointerLockElement) document.exitPointerLock(); });
 
   const p = s.player;
-  const left = alive(s).length;
   const playing = started && s.status === "playing";
+  const chest = playing ? nearChest(s) : undefined;
+  const canBuild = s.infinite || s.wood >= BUILD_COST;
+  const toLobby = () => { setStarted(false); setRun((n) => n + 1); input.touchFire = false; input.mouseFire = false; };
+  const play = () => { input.yaw = 0; input.pitch = 0.15; setRun((n) => n + 1); setStarted(true); };
+  const doBuild = (k: PieceKind) => { build(s, k); tick((n) => n + 1); };
+  void DIRS;
+
   return (
-    <div id="game-wrap" className="relative h-dvh w-full select-none overflow-hidden bg-sky-300 font-sans"
+    <div id="game-wrap" className="relative h-dvh w-full select-none overflow-hidden bg-blue-700 font-sans"
       onPointerDown={(e) => {
+        if (!started) { lobbyDrag.current = { id: e.pointerId, x: e.clientX }; return; }
         if (!playing) return;
         if (e.pointerType === "mouse") { input.touch = false; if (!document.pointerLockElement) e.currentTarget.requestPointerLock?.(); else input.mouseFire = true; return; }
         input.touch = true; look.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
       }}
       onPointerMove={(e) => {
+        const ld = lobbyDrag.current;
+        if (ld && ld.id === e.pointerId) { lobbyYaw.current += (e.clientX - ld.x) * 0.012; ld.x = e.clientX; return; }
         const l = look.current; if (!l || l.id !== e.pointerId) return;
-        input.yaw -= (e.clientX - l.x) * TOUCH_SENS; input.pitch = Math.max(-0.3, Math.min(0.9, input.pitch + (e.clientY - l.y) * TOUCH_SENS));
+        input.yaw -= (e.clientX - l.x) * TOUCH_SENS; input.pitch = Math.max(-0.5, Math.min(0.9, input.pitch + (e.clientY - l.y) * TOUCH_SENS));
         l.x = e.clientX; l.y = e.clientY;
       }}
-      onPointerUp={(e) => { if (e.pointerType === "mouse") input.mouseFire = false; if (look.current?.id === e.pointerId) look.current = null; }}
-      onPointerCancel={() => { look.current = null; }}>
+      onPointerUp={(e) => { lobbyDrag.current = null; if (e.pointerType === "mouse") input.mouseFire = false; if (look.current?.id === e.pointerId) look.current = null; }}
+      onPointerCancel={() => { look.current = null; lobbyDrag.current = null; }}>
       <Canvas dpr={[0.75, 1.25]} gl={{ antialias: false, powerPreference: "high-performance" }} camera={{ fov: 70, near: 0.1, far: 120, position: [0, 3, -5] }}>
-        {started && <World key={seed} s={s} onHud={() => tick((n) => n + 1)} />}
+        {started ? <World key={run} s={s} onHud={() => tick((n) => n + 1)} /> : <Lobby yaw={lobbyYaw} />}
       </Canvas>
+
+      {!started && (
+        <>
+          <div className="pointer-events-none absolute left-5 top-4 text-white">
+            <h1 className="text-3xl font-black tracking-tight drop-shadow">ILHA BRASA</h1>
+            <p className="text-xs font-semibold text-blue-100">Arraste para girar o personagem</p>
+          </div>
+          <div className="absolute bottom-4 right-4 flex w-56 flex-col gap-1.5" onPointerDown={(e) => e.stopPropagation()}>
+            {MODES.map((m) => (
+              <button key={m.id} onClick={() => setMode(m.id)}
+                className={`rounded-lg border-2 px-3 py-1.5 text-left text-white transition ${mode === m.id ? "border-yellow-300 bg-blue-500" : "border-white/20 bg-blue-900/60"}`}>
+                <div className="text-sm font-black">{m.name}</div><div className="text-[10px] text-blue-100">{m.desc}</div>
+              </button>
+            ))}
+            <button onClick={play} className="mt-1 rounded-xl bg-yellow-400 py-3 text-2xl font-black text-blue-900 shadow-lg hover:bg-yellow-300 active:scale-95">JOGAR</button>
+          </div>
+        </>
+      )}
 
       {playing && (
         <>
           <div className="pointer-events-none absolute left-1/2 top-1/2 h-6 w-6 -translate-x-1/2 -translate-y-1/2">
             <div className="absolute left-1/2 top-0 h-full w-0.5 -translate-x-1/2 bg-white/90" /><div className="absolute left-0 top-1/2 h-0.5 w-full -translate-y-1/2 bg-white/90" />
           </div>
-          <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between p-2 text-white">
-            <div className="rounded-lg bg-black/45 px-3 py-1.5 text-sm font-bold">👥 {left} · 💀 {s.kills} · 🪵 {s.wood}</div>
-            <div className="space-y-1 text-right text-xs">{s.feed.slice(0, 3).map((f, i) => <div key={i} className="rounded bg-black/40 px-2 py-0.5">{f.text}</div>)}</div>
+          <div className="absolute inset-x-0 top-0 flex items-start justify-between p-2 text-white">
+            <div className="flex items-center gap-2">
+              <button onPointerDown={(e) => e.stopPropagation()} onClick={toLobby} className="rounded-lg bg-black/50 px-2 py-1.5 text-xs font-bold">✕ Sair</button>
+              <div className="pointer-events-none rounded-lg bg-black/45 px-3 py-1.5 text-sm font-bold">{s.bots.length > 0 && `👥 ${alive(s).length} · 💀 ${s.kills} · `}🪵 {s.infinite ? "∞" : s.wood}</div>
+            </div>
+            <div className="pointer-events-none space-y-1 text-right text-xs">{s.feed.slice(0, 3).map((f, i) => <div key={i} className="rounded bg-black/40 px-2 py-0.5">{f.text}</div>)}</div>
           </div>
-          <div className="pointer-events-none absolute bottom-3 left-1/2 w-56 -translate-x-1/2 text-center text-white">
-            <div className="mb-1 text-xs font-bold drop-shadow">{s.reload > 0 ? "Recarregando..." : `${WEAPONS[s.inv[s.slot] ?? "pickaxe"].name} ${s.mags[s.inv[s.slot] ?? "pickaxe"]}`}</div>
-            <div className="h-2.5 overflow-hidden rounded-full bg-black/50"><div className="h-full bg-lime-400" style={{ width: `${Math.max(0, p.hp)}%` }} /></div>
-            {Math.hypot(p.x - s.zone.x, p.z - s.zone.z) > s.zone.r && <div className="mt-1 text-xs font-bold text-red-300">Fora da zona!</div>}
+          <div className="absolute bottom-2 left-1/2 w-64 -translate-x-1/2 text-center text-white">
+            <div className="mb-1 flex justify-center gap-1">
+              {[0, 1, 2, 3].map((i) => { const w = s.inv[i]; return (
+                <button key={i} aria-label={w ? WEAPONS[w].name : "Vazio"} onPointerDown={(e) => { e.stopPropagation(); selectSlot(s, i); tick((n) => n + 1); }}
+                  className={`h-11 w-11 rounded-md border-2 text-lg ${i === s.slot ? "border-yellow-300 bg-black/60" : "border-white/30 bg-black/35"}`}>{w ? WEAPON_ICON[w] : ""}</button>
+              ); })}
+            </div>
+            <div className="pointer-events-none mb-1 text-[11px] font-bold drop-shadow">{(() => { const w = s.inv[s.slot] ?? "pickaxe"; return s.reload > 0 ? "Recarregando..." : w === "pickaxe" ? "Picareta · quebre casas e árvores" : `${WEAPONS[w].name} ${s.mags[w]}/${WEAPONS[w].mag}`; })()}</div>
+            <div className="pointer-events-none h-2 overflow-hidden rounded-full bg-black/50"><div className="h-full bg-lime-400" style={{ width: `${Math.max(0, p.hp)}%` }} /></div>
+            {s.zone.on && Math.hypot(p.x - s.zone.x, p.z - s.zone.z) > s.zone.r && <div className="pointer-events-none mt-1 text-xs font-bold text-red-300">Fora da zona!</div>}
           </div>
           <Joystick />
-          <Btn label="Atirar" className="bottom-6 right-5 h-20 w-20 bg-orange-500/80 text-2xl" onDown={() => { input.touchFire = true; }} onUp={() => { input.touchFire = false; }}>🔫</Btn>
-          <Btn label="Construir parede" className={`bottom-28 right-24 h-14 w-14 text-xl ${s.wood >= WALL_COST ? "bg-amber-700/80" : "bg-neutral-600/70"}`} onDown={() => { build(s, "wall"); tick((n) => n + 1); }}>🧱</Btn>
-          <Btn label="Recarregar" className="bottom-6 right-28 h-12 w-12 bg-black/50 text-sm" onDown={() => { startReload(s); }}>R</Btn>
+          {chest && <Btn label="Abrir baú" className="absolute left-1/2 top-[58%] -translate-x-1/2 bg-yellow-500/90 px-4 py-2 text-sm font-black" onDown={() => { openChest(s); tick((n) => n + 1); }}>📦 Abrir baú</Btn>}
+          <div className="absolute right-3 top-14 flex flex-col gap-2">
+            {([["wall", "🧱", "Parede"], ["floor", "⬛", "Piso"], ["ramp", "📐", "Escada"]] as const).map(([k, icon, name]) => (
+              <Btn key={k} label={name} className={`flex h-12 w-12 flex-col items-center justify-center text-lg leading-none ${canBuild ? "bg-sky-600/80" : "bg-neutral-600/70"}`} onDown={() => doBuild(k)}>
+                {icon}<span className="text-[8px] font-bold">{name}</span>
+              </Btn>
+            ))}
+          </div>
+          <Btn label="Atirar" className="absolute bottom-6 right-5 h-20 w-20 bg-orange-500/80 text-2xl" onDown={() => { input.touchFire = true; }} onUp={() => { input.touchFire = false; }}>{WEAPON_ICON[s.inv[s.slot] ?? "pickaxe"]}</Btn>
+          <Btn label="Pular" className="absolute bottom-28 right-8 h-14 w-14 bg-black/50 text-xl" onDown={() => { input.jumpBtn = true; }} onUp={() => { input.jumpBtn = false; }}>⤒</Btn>
+          <Btn label="Recarregar" className="absolute bottom-6 right-28 h-12 w-12 bg-black/50 text-sm" onDown={() => startReload(s)}>R</Btn>
         </>
       )}
 
-      {(!started || s.status !== "playing") && (
-        <div className="absolute inset-0 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-sm rounded-2xl bg-white/95 p-5 text-center shadow-2xl">
-            <h1 className="text-3xl font-black tracking-tight text-orange-600">ILHA BRASA</h1>
-            {!started ? <p className="mt-1 text-sm text-neutral-700">12 sobreviventes. Atire, construa paredes e seja o último de pé.</p>
-              : s.status === "won" ? <p className="mt-2 text-xl font-black text-green-600">🏆 Último de pé! Você venceu!</p>
-              : <p className="mt-2 text-lg font-bold text-red-600">Eliminado! Colocação #{s.place}</p>}
-            {started && <p className="text-sm text-neutral-600">Abates: {s.kills}</p>}
-            <button className="mt-4 w-full rounded-xl bg-orange-500 py-2.5 text-lg font-bold text-white hover:bg-orange-600"
-              onClick={() => { if (started) setSeed((n) => n + 1); setStarted(true); }}>{started ? "Jogar de novo" : "Jogar"}</button>
-            <p className="mt-3 text-[11px] leading-snug text-neutral-500">Celular: joystick anda · arraste a tela para mirar · 🔫 atira · 🧱 constrói<br />PC: clique para travar o mouse · WASD · clique atira · Q constrói · R recarrega<br />Atire em árvores e caixas para ganhar madeira 🪵</p>
+      {started && s.status !== "playing" && (
+        <div className="absolute inset-0 flex items-center justify-center bg-blue-950/70 p-4">
+          <div className="w-full max-w-xs rounded-2xl bg-white p-5 text-center shadow-2xl">
+            {s.status === "won" ? <p className="text-xl font-black text-green-600">🏆 Último de pé! Você venceu!</p> : <p className="text-lg font-bold text-red-600">Eliminado! Colocação #{s.place}</p>}
+            <p className="text-sm text-neutral-600">Abates: {s.kills}</p>
+            <button onClick={toLobby} className="mt-4 w-full rounded-xl bg-yellow-400 py-2.5 text-lg font-black text-blue-900">Voltar ao lobby</button>
           </div>
         </div>
       )}
 
-      <div className="absolute inset-0 z-50 hidden flex-col items-center justify-center gap-3 bg-neutral-900 text-white pointer-coarse:portrait:flex">
+      <div className="absolute inset-0 z-50 hidden flex-col items-center justify-center gap-3 bg-blue-900 text-white pointer-coarse:portrait:flex">
         <div className="text-5xl">📱↻</div>
         <p className="px-8 text-center font-bold">Gire o celular para jogar deitado</p>
       </div>
