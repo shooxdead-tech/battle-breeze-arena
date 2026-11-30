@@ -1,5 +1,4 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { supabase } from "@/integrations/supabase/client";
 
 type Profile = { id:string; username:string; gbuks:number; infiniteGbuks:boolean; ownedSkins:string[]; equippedSkin:string; settings:Record<string,unknown> };
 type SocialData={friends:{id:string;username:string}[];incoming:{id:string;username:string}[];outgoing:{id:string;username:string}[];invites:{id:string;party_id:string;username:string}[];party:null|{id:string;leader_id:string;members:{id:string;username:string}[]}};
@@ -7,9 +6,21 @@ type AccountContextValue = { profile:Profile|null; token:string|null; busy:boole
 const AccountContext=createContext<AccountContextValue|null>(null);
 const SKINS=[{id:"peixoto",name:"Peixoto",emoji:"🐟"},{id:"gatito",name:"Gatito",emoji:"🐱"},{id:"goldem",name:"Goldem",emoji:"✨"},{id:"rick",name:"Rick",emoji:"🧪"},{id:"esqueleto",name:"Esqueleto",emoji:"💀"}];
 
+const SUPABASE_URL = "https://kfguoxptktbburscgcvd.supabase.co";
+const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_JkXIxGmzA2INepA3WAiTLA_3WC4NzYD";
+
 async function rpc<T>(fn:string,args:Record<string,unknown>):Promise<T>{
-  const { data, error } = await supabase.rpc(fn as any, args as any);
-  if (error) throw new Error(error.message || "Não foi possível concluir a operação.");
+  const response = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "apikey": SUPABASE_PUBLISHABLE_KEY,
+      "Authorization": `Bearer ${SUPABASE_PUBLISHABLE_KEY}`
+    },
+    body: JSON.stringify(args)
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.message || data.details || "Não foi possível concluir a operação.");
   return data as T;
 }
 export function useAccount(){const v=useContext(AccountContext);if(!v)throw new Error("AccountProvider ausente");return v;}
