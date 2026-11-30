@@ -7,7 +7,7 @@ create table if not exists public.bba_players (
   gbuks bigint not null default 500,
   infinite_gbuks boolean not null default false,
   owned_skins text[] not null default '{}',
-  equipped_skin text not null default 'peixoto',
+  equipped_skin text not null default '',
   settings jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now()
 );
@@ -22,12 +22,6 @@ create table if not exists public.bba_sessions (
 alter table public.bba_players enable row level security;
 alter table public.bba_sessions enable row level security;
 revoke all on public.bba_players, public.bba_sessions from anon, authenticated;
-grant execute on function public.register_bba_player(text,text) to anon, authenticated;
-grant execute on function public.login_bba_player(text,text) to anon, authenticated;
-grant execute on function public.bba_buy_skin(text,text) to anon, authenticated;
-grant execute on function public.bba_equip_skin(text,text) to anon, authenticated;
-grant execute on function public.bba_save_settings(text,jsonb) to anon, authenticated;
-
 create or replace function public.bba_profile(p_id uuid)
 returns jsonb language sql security definer set search_path = public
 as $$
@@ -106,7 +100,7 @@ begin
   where s.token_hash=encode(digest(p_token,'sha256'),'hex') and s.expires_at>now();
   if v_id is null then raise exception 'Sessão expirada. Entre novamente.'; end if;
   update public.bba_players set equipped_skin=p_skin
-  where id=v_id and (p_skin='peixoto' or p_skin=any(owned_skins));
+  where id=v_id and p_skin=any(owned_skins);
   if not found then raise exception 'Você ainda não possui essa skin.'; end if;
   return public.bba_profile(v_id);
 end;
