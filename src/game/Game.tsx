@@ -299,12 +299,12 @@ const DEFAULT_LAYOUT: Layout = {
   joy: { x: 12, y: 74, s: 1 }, fire: { x: 91, y: 78, s: 1 }, jump: { x: 80, y: 58, s: 1 }, reload: { x: 78, y: 86, s: 1 },
   wall: { x: 95, y: 22, s: 1 }, floor: { x: 95, y: 38, s: 1 }, ramp: { x: 95, y: 54, s: 1 }, slots: { x: 50, y: 74, s: 1 },
 };
-const LAYOUT_KEY = "ilha-brasa-layout";
+const layoutKey = () => "ilha-brasa-layout-" + (localStorage.getItem("bba-active-user") || "guest");
 function loadLayout(): Layout {
-  try { const raw = localStorage.getItem(LAYOUT_KEY); if (raw) return { ...DEFAULT_LAYOUT, ...(JSON.parse(raw) as Partial<Layout>) }; } catch { /* ignore */ }
+  try { const raw = localStorage.getItem(layoutKey()); if (raw) return { ...DEFAULT_LAYOUT, ...(JSON.parse(raw) as Partial<Layout>) }; } catch { /* ignore */ }
   return DEFAULT_LAYOUT;
 }
-function saveLayout(l: Layout) { try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(l)); } catch { /* ignore */ } }
+function saveLayout(l: Layout) { try { localStorage.setItem(layoutKey(), JSON.stringify(l)); } catch { /* ignore */ } }
 
 function Movable({ id, layout, editing, selected, onSelect, onMove, children }: { id: Ctrl; layout: Layout; editing?: boolean; selected?: boolean; onSelect?: (id: Ctrl) => void; onMove?: (id: Ctrl, x: number, y: number) => void; children: React.ReactNode }) {
   const l = layout[id];
