@@ -1,5 +1,5 @@
 // Pure game rules: no React, no three.js.
-export const WORLD = 70;
+export const WORLD = 120;
 export const PLAYER_SPEED = 9;
 export const BOT_SPEED = 5.5;
 export const GRAVITY = 26;
@@ -58,7 +58,7 @@ export const cellOf = (v: number) => Math.round(v / GRID) * GRID;
 
 export function createState(mode: Mode = "normal", seed = (Date.now() % 100000) + 1): State {
   const r = rng(seed);
-  const pieces: Piece[] = Array.from({ length: 260 }, () => ({ kind: "wall", x: 0, z: 0, level: 0, dir: 0, hp: 0, alive: false, map: false }));
+  const pieces: Piece[] = Array.from({ length: 520 }, () => ({ kind: "wall", x: 0, z: 0, level: 0, dir: 0, hp: 0, alive: false, map: false }));
   let pi = 0;
   const addPiece = (p: Omit<Piece, "alive">) => { const slot = pieces[pi++]; if (slot) Object.assign(slot, p, { alive: true }); };
   const obstacles: Obstacle[] = [];
@@ -66,9 +66,32 @@ export function createState(mode: Mode = "normal", seed = (Date.now() % 100000) 
   const houses: { x: number; z: number }[] = [];
 
   if (mode === "normal") {
-    for (let i = 0; i < 9; i++) {
-      const x = cellOf((r() * 2 - 1) * WORLD * 0.8), z = cellOf((r() * 2 - 1) * WORLD * 0.8);
-      if (houses.some((h) => Math.abs(h.x - x) < GRID * 3 && Math.abs(h.z - z) < GRID * 3)) continue;
+    // Six named-feeling original POIs, each with a compact neighborhood.
+    const towns: [number, number][] = [[-72, -70], [0, -78], [72, -65], [-76, 58], [0, 72], [76, 58]];
+    for (let ti = 0; ti < towns.length; ti++) {
+      const [tx, tz] = towns[ti]!;
+      const count = ti === 1 || ti === 4 ? 6 : 4;
+      for (let j = 0; j < count; j++) {
+        const ox = (j % 3 - 1) * 15 + (r() - 0.5) * 3;
+        const oz = (Math.floor(j / 3) - 0.5) * 17 + (r() - 0.5) * 3;
+        const x = cellOf(tx + ox), z = cellOf(tz + oz);
+        if (houses.some((h) => Math.hypot(h.x - x, h.z - z) < GRID * 2.8)) continue;
+        houses.push({ x, z });
+        const door = Math.floor(r() * 4);
+        for (let d = 0; d < 4; d++) {
+          if (d === door) continue;
+          const [dx, dz] = DIRS[d]!;
+          addPiece({ kind: "wall", x: x + dx * GRID / 2, z: z + dz * GRID / 2, level: 0, dir: d, hp: HOUSE_HP, map: true });
+        }
+        addPiece({ kind: "floor", x, z, level: 1, dir: 0, hp: HOUSE_HP, map: true });
+        chests.push({ x, z, open: false });
+      }
+    }
+    // Small roadside sheds and loot cabins between the main settlements.
+    for (let i = 0; i < 18; i++) {
+      const x = cellOf((r() * 2 - 1) * WORLD * 0.82);
+      const z = cellOf((r() * 2 - 1) * WORLD * 0.82);
+      if (houses.some((h) => Math.hypot(h.x - x, h.z - z) < GRID * 3.2)) continue;
       houses.push({ x, z });
       const door = Math.floor(r() * 4);
       for (let d = 0; d < 4; d++) {
@@ -80,25 +103,25 @@ export function createState(mode: Mode = "normal", seed = (Date.now() % 100000) 
       chests.push({ x, z, open: false });
     }
   }
-  const nObs = mode === "normal" ? 70 : mode === "x1" ? 12 : 0;
+  const nObs = mode === "normal" ? 260 : mode === "x1" ? 12 : 0;
   for (let i = 0; i < nObs; i++) {
     const k = r();
     const x = (r() * 2 - 1) * WORLD * (mode === "x1" ? 0.4 : 0.95), z = (r() * 2 - 1) * WORLD * (mode === "x1" ? 0.4 : 0.95);
-    if (houses.some((h) => Math.hypot(h.x - x, h.z - z) < GRID * 1.5)) continue;
+    if (houses.some((h) => Math.hypot(h.x - x, h.z - z) < GRID * 2.2)) continue;
     const kind = mode === "x1" ? "rock" : k < 0.5 ? "tree" : k < 0.8 ? "rock" : "crate";
     obstacles.push({ x, z, r: kind === "tree" ? 1.1 : kind === "rock" ? 1.8 : 1.3, kind });
   }
   const clear = (x: number, z: number) => obstacles.every((o) => Math.hypot(o.x - x, o.z - z) > o.r + 2) && houses.every((h) => Math.hypot(h.x - x, h.z - z) > GRID * 1.2);
   const spot = (range = WORLD * 0.85) => { for (let n = 0; ; n++) { const x = (r() * 2 - 1) * range, z = (r() * 2 - 1) * range; if (clear(x, z) || n > 200) return { x, z }; } };
-  if (mode === "normal") for (let i = 0; i < 6; i++) chests.push({ ...spot(), open: false });
+  if (mode === "normal") for (let i = 0; i < 22; i++) chests.push({ ...spot(), open: false });
   const unit = (id: number, name: string, p = spot()): Unit => ({ id, ...p, y: 0, vy: 0, hp: 100, alive: true, yaw: 0, cd: 0, tx: p.x, tz: p.z, name });
 
   const player = unit(0, "Você", mode === "normal" ? spot() : { x: 0, z: -12 });
   const nBots = mode === "normal" ? 11 : mode === "x1" ? 1 : 0;
   const bots = Array.from({ length: nBots }, (_, i) => unit(i + 1, NAMES[i] ?? `Bot${i}`, mode === "x1" ? { x: 0, z: 12 } : spot()));
-  const pickups = mode === "normal" ? Array.from({ length: 14 }, () => ({ ...spot(), taken: false })) : [];
-  const zc = mode === "normal" ? { x: (r() * 2 - 1) * 20, z: (r() * 2 - 1) * 20 } : { x: 0, z: 0 };
-  const zone = mode === "normal" ? { ...zc, r: 75, start: 75, end: 6, time: 160, on: true }
+  const pickups = mode === "normal" ? Array.from({ length: 28 }, () => ({ ...spot(), taken: false })) : [];
+  const zc = mode === "normal" ? { x: (r() * 2 - 1) * 35, z: (r() * 2 - 1) * 35 } : { x: 0, z: 0 };
+  const zone = mode === "normal" ? { ...zc, r: 112, start: 112, end: 8, time: 220, on: true }
     : mode === "x1" ? { ...zc, r: 30, start: 30, end: 30, time: 1, on: true }
     : { ...zc, r: 9999, start: 9999, end: 9999, time: 1, on: false };
   const inv: WeaponId[] = mode === "normal" ? ["pickaxe"] : mode === "x1" ? ["pickaxe", "rifle", "shotgun"] : ["pickaxe", "rifle", "shotgun", "sniper"];
