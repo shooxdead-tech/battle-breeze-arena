@@ -1,7 +1,7 @@
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { createState, step, alive, build, GRID, WALL_COST, type State, type Input } from "./sim";
+import { createState, step, alive, build, GRID, BUILD_COST as WALL_COST, LEVEL_H, WEAPONS, startReload, type State, type Input } from "./sim";
 
 // Feel constants
 const CAM_DIST = 4.2;
@@ -12,7 +12,7 @@ const TOUCH_SENS = 0.006;
 const AIM_ASSIST = 0.12; // radians cone for mobile assist
 
 const input: Input & { keys: Set<string>; joy: { x: number; y: number }; yaw: number; pitch: number; touchFire: boolean; mouseFire: boolean; touch: boolean } = {
-  mx: 0, mz: 0, ax: 0, az: 1, firing: false, keys: new Set(), joy: { x: 0, y: 0 }, yaw: 0, pitch: 0.15, touchFire: false, mouseFire: false, touch: false,
+  mx: 0, mz: 0, ax: 0, ay: 0, az: 1, firing: false, jump: false, keys: new Set(), joy: { x: 0, y: 0 }, yaw: 0, pitch: 0.15, touchFire: false, mouseFire: false, touch: false,
 };
 
 function grassTexture() {
@@ -94,7 +94,7 @@ function World({ s, onHud }: { s: State; onHud: () => void }) {
     const bm = bullets.current;
     if (bm) { s.bullets.forEach((b, i) => { dummy.position.set(b.x, 1.1, b.z); dummy.rotation.set(0, Math.atan2(b.vx, b.vz), 0); dummy.scale.setScalar(b.active ? 1 : 0); dummy.updateMatrix(); bm.setMatrixAt(i, dummy.matrix); }); bm.instanceMatrix.needsUpdate = true; }
     const wm = walls.current;
-    if (wm) { s.walls.forEach((w, i) => { dummy.position.set(w.x, 1.6, w.z); dummy.rotation.set(0, w.alongX ? 0 : Math.PI / 2, 0); dummy.scale.setScalar(w.alive ? 1 : 0); dummy.updateMatrix(); wm.setMatrixAt(i, dummy.matrix); }); wm.instanceMatrix.needsUpdate = true; }
+    if (wm) { s.pieces.forEach((w, i) => { dummy.position.set(w.x, w.level * LEVEL_H + 1.6, w.z); dummy.rotation.set(0, w.dir % 2 === 0 ? 0 : Math.PI / 2, 0); dummy.scale.setScalar(w.alive && w.kind === "wall" ? 1 : 0); dummy.updateMatrix(); wm.setMatrixAt(i, dummy.matrix); }); wm.instanceMatrix.needsUpdate = true; }
     const pm = picks.current;
     if (pm) { s.pickups.forEach((pk, i) => { dummy.position.set(pk.x, 0.5, pk.z); dummy.rotation.set(0, s.t * 2, 0); dummy.scale.setScalar(pk.taken ? 0 : 1); dummy.updateMatrix(); pm.setMatrixAt(i, dummy.matrix); }); pm.instanceMatrix.needsUpdate = true; }
     if (zone.current) { zone.current.position.set(s.zone.x, 0, s.zone.z); zone.current.scale.set(s.zone.r, 1, s.zone.r); }
@@ -123,7 +123,7 @@ function World({ s, onHud }: { s: State; onHud: () => void }) {
       <instancedMesh ref={rock} args={[undefined, undefined, rocks.length]}><dodecahedronGeometry args={[1, 0]} /><meshLambertMaterial color="#8a8a82" flatShading /></instancedMesh>
       <instancedMesh ref={crate} args={[undefined, undefined, crates.length]}><boxGeometry args={[1.8, 1.8, 1.8]} /><meshLambertMaterial color="#a8743d" /></instancedMesh>
       <instancedMesh ref={picks} args={[undefined, undefined, s.pickups.length]}><boxGeometry args={[0.6, 0.6, 0.6]} /><meshLambertMaterial color="#fff" emissive="#e33" emissiveIntensity={0.4} /></instancedMesh>
-      <instancedMesh ref={walls} args={[undefined, undefined, s.walls.length]}><boxGeometry args={[GRID, 3.2, 0.25]} /><meshLambertMaterial color="#c08a4a" emissive="#3a2410" /></instancedMesh>
+      <instancedMesh ref={walls} args={[undefined, undefined, s.pieces.length]}><boxGeometry args={[GRID, 3.2, 0.25]} /><meshLambertMaterial color="#c08a4a" emissive="#3a2410" /></instancedMesh>
       <instancedMesh ref={bullets} args={[undefined, undefined, s.bullets.length]} frustumCulled={false}><boxGeometry args={[0.06, 0.06, 0.8]} /><meshBasicMaterial color="#ffd54a" /></instancedMesh>
       <Soldier color="#f08a24" refCb={(g) => { player.current = g; }} />
       {s.bots.map((b, i) => <Soldier key={b.id} color={["#3b7bbf", "#7d3fa8", "#c23b3b", "#2f8f7a"][i % 4]!} refCb={(g) => { bots.current[i] = g; }} />)}
@@ -169,8 +169,8 @@ export default function Game() {
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       const key = e.key.toLowerCase(); input.keys.add(key); input.touch = false;
-      if (key === "r" && s.ammo < 30 && s.reload <= 0) s.reload = 1.6;
-      if (key === "q" || key === "f") build(s);
+      if (key === "r") startReload(s);
+      if (key === "q" || key === "f") build(s, "wall");
     };
     const up = (e: KeyboardEvent) => input.keys.delete(e.key.toLowerCase());
     const mm = (e: MouseEvent) => { if (document.pointerLockElement) { input.yaw -= e.movementX * MOUSE_SENS; input.pitch = Math.max(-0.3, Math.min(0.9, input.pitch + e.movementY * MOUSE_SENS)); } };
@@ -211,14 +211,14 @@ export default function Game() {
             <div className="space-y-1 text-right text-xs">{s.feed.slice(0, 3).map((f, i) => <div key={i} className="rounded bg-black/40 px-2 py-0.5">{f.text}</div>)}</div>
           </div>
           <div className="pointer-events-none absolute bottom-3 left-1/2 w-56 -translate-x-1/2 text-center text-white">
-            <div className="mb-1 text-xs font-bold drop-shadow">{s.reload > 0 ? "Recarregando..." : `Munição ${s.ammo}/30`}</div>
+            <div className="mb-1 text-xs font-bold drop-shadow">{s.reload > 0 ? "Recarregando..." : `${WEAPONS[s.inv[s.slot] ?? "pickaxe"].name} ${s.mags[s.inv[s.slot] ?? "pickaxe"]}`}</div>
             <div className="h-2.5 overflow-hidden rounded-full bg-black/50"><div className="h-full bg-lime-400" style={{ width: `${Math.max(0, p.hp)}%` }} /></div>
             {Math.hypot(p.x - s.zone.x, p.z - s.zone.z) > s.zone.r && <div className="mt-1 text-xs font-bold text-red-300">Fora da zona!</div>}
           </div>
           <Joystick />
           <Btn label="Atirar" className="bottom-6 right-5 h-20 w-20 bg-orange-500/80 text-2xl" onDown={() => { input.touchFire = true; }} onUp={() => { input.touchFire = false; }}>🔫</Btn>
-          <Btn label="Construir parede" className={`bottom-28 right-24 h-14 w-14 text-xl ${s.wood >= WALL_COST ? "bg-amber-700/80" : "bg-neutral-600/70"}`} onDown={() => { build(s); tick((n) => n + 1); }}>🧱</Btn>
-          <Btn label="Recarregar" className="bottom-6 right-28 h-12 w-12 bg-black/50 text-sm" onDown={() => { if (s.ammo < 30 && s.reload <= 0) s.reload = 1.6; }}>R</Btn>
+          <Btn label="Construir parede" className={`bottom-28 right-24 h-14 w-14 text-xl ${s.wood >= WALL_COST ? "bg-amber-700/80" : "bg-neutral-600/70"}`} onDown={() => { build(s, "wall"); tick((n) => n + 1); }}>🧱</Btn>
+          <Btn label="Recarregar" className="bottom-6 right-28 h-12 w-12 bg-black/50 text-sm" onDown={() => { startReload(s); }}>R</Btn>
         </>
       )}
 
