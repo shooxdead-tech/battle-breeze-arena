@@ -165,7 +165,12 @@ const World = memo(function World({ s, onHud, cur }: { s: State; onHud: () => vo
         const base = pc.level * LEVEL_H;
         if (kind === "wall") { dummy.position.set(pc.x, base + LEVEL_H / 2, pc.z); dummy.rotation.set(0, pc.dir % 2 === 0 ? 0 : Math.PI / 2, 0); }
         else if (kind === "floor") { dummy.position.set(pc.x, base - 0.05, pc.z); dummy.rotation.set(0, 0, 0); }
-        else { dummy.position.set(pc.x, base + LEVEL_H / 2, pc.z); dummy.rotation.set(RAMP_TILT, (pc.dir * Math.PI) / 2, 0, "YXZ"); }
+        else {
+          dummy.position.set(pc.x, base + LEVEL_H / 2, pc.z);
+          // Build the ramp in its local forward direction, then rotate it around the world Y axis.
+          dummy.rotation.set(0, (pc.dir * Math.PI) / 2, 0);
+          dummy.rotateX(RAMP_TILT);
+        }
         dummy.scale.setScalar(show ? 1 : 0); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix);
         if (show) { const hpk = Math.max(0.35, pc.hp / 220); m.setColorAt(i, tmpColor.set(pc.map ? "#b98b5a" : "#5ba8e8").multiplyScalar(0.6 + hpk * 0.4)); }
       });
