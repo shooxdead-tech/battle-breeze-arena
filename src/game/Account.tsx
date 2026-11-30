@@ -1,18 +1,15 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { supabase } from "@/integrations/supabase/client";
 
 type Profile = { id:string; username:string; gbuks:number; infiniteGbuks:boolean; ownedSkins:string[]; equippedSkin:string; settings:Record<string,unknown> };
 type SocialData={friends:{id:string;username:string}[];incoming:{id:string;username:string}[];outgoing:{id:string;username:string}[];invites:{id:string;party_id:string;username:string}[];party:null|{id:string;leader_id:string;members:{id:string;username:string}[]}};
 type AccountContextValue = { profile:Profile|null; token:string|null; busy:boolean; error:string; social:SocialData; refreshSocial:()=>Promise<void>; addFriend:(name:string)=>Promise<void>; respondFriend:(id:string,accept:boolean)=>Promise<void>; inviteFriend:(id:string)=>Promise<void>; respondParty:(id:string,accept:boolean)=>Promise<void>; leaveParty:()=>Promise<void>; signIn:(name:string,password:string,register:boolean)=>Promise<void>; signOut:()=>void; buySkin:(skin:string)=>Promise<void>; equipSkin:(skin:string)=>Promise<void>; saveSettings:(settings:Record<string,unknown>)=>Promise<void> };
 const AccountContext=createContext<AccountContextValue|null>(null);
-const URL=(import.meta.env.VITE_SUPABASE_URL || import.meta.env.SUPABASE_URL) as string|undefined;
-const KEY=(import.meta.env.VITE_SUPABASE_ANON_KEY || import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || import.meta.env.SUPABASE_ANON_KEY) as string|undefined;
 const SKINS=[{id:"peixoto",name:"Peixoto",emoji:"🐟"},{id:"gatito",name:"Gatito",emoji:"🐱"},{id:"goldem",name:"Goldem",emoji:"✨"},{id:"rick",name:"Rick",emoji:"🧪"},{id:"esqueleto",name:"Esqueleto",emoji:"💀"}];
 
 async function rpc<T>(fn:string,args:Record<string,unknown>):Promise<T>{
-  if(!URL||!KEY) throw new Error("Conexão Supabase não encontrada. Configure VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY (ou VITE_SUPABASE_PUBLISHABLE_KEY) nas variáveis do projeto e reinicie o preview.");
-  const response=await fetch(URL.replace(/\/$/,"")+"/rest/v1/rpc/"+fn,{method:"POST",headers:{"Content-Type":"application/json","apikey":KEY,"Authorization":"Bearer "+KEY},body:JSON.stringify(args)});
-  const data=await response.json();
-  if(!response.ok) throw new Error(data.message||data.details||"Não foi possível concluir a operação.");
+  const { data, error } = await supabase.rpc(fn as any, args as any);
+  if (error) throw new Error(error.message || "Não foi possível concluir a operação.");
   return data as T;
 }
 export function useAccount(){const v=useContext(AccountContext);if(!v)throw new Error("AccountProvider ausente");return v;}
