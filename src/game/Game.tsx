@@ -299,7 +299,9 @@ const DEFAULT_LAYOUT: Layout = {
   joy: { x: 12, y: 74, s: 1 }, fire: { x: 91, y: 78, s: 1 }, jump: { x: 80, y: 58, s: 1 }, reload: { x: 78, y: 86, s: 1 },
   wall: { x: 95, y: 22, s: 1 }, floor: { x: 95, y: 38, s: 1 }, ramp: { x: 95, y: 54, s: 1 }, slots: { x: 50, y: 74, s: 1 },
 };
-const layoutKey = () => "ilha-brasa-layout-" + (localStorage.getItem("bba-active-user") || "guest");
+const activeAccount = () => localStorage.getItem("bba-active-user") || "guest";
+const layoutKey = () => "ilha-brasa-layout-" + activeAccount();
+const settingsKey = () => "ilha-brasa-settings-" + activeAccount();
 function loadLayout(): Layout {
   try { const raw = localStorage.getItem(layoutKey()); if (raw) return { ...DEFAULT_LAYOUT, ...(JSON.parse(raw) as Partial<Layout>) }; } catch { /* ignore */ }
   return DEFAULT_LAYOUT;
@@ -393,8 +395,17 @@ export default function Game() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [performanceMode, setPerformanceMode] = useState(false);
   const [showFps, setShowFps] = useState(false);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [fps, setFps] = useState(0);
-  useEffect(() => { setLayout(loadLayout()); }, []);
+  useEffect(() => {
+    setLayout(loadLayout());
+    try {
+      const raw = localStorage.getItem(settingsKey());
+      if (raw) { const saved = JSON.parse(raw) as { performanceMode?: boolean; showFps?: boolean; mode?: Mode }; setPerformanceMode(!!saved.performanceMode); setShowFps(!!saved.showFps); if (saved.mode) setMode(saved.mode); }
+    } catch { /* ignore invalid local settings */ }
+    setSettingsLoaded(true);
+  }, []);
+  useEffect(() => { if (settingsLoaded) localStorage.setItem(settingsKey(), JSON.stringify({ performanceMode, showFps, mode })); }, [settingsLoaded, performanceMode, showFps, mode]);
   const look = useRef<{ id: number; x: number; y: number } | null>(null);
   const lobbyYaw = useRef(0);
   const lobbyDrag = useRef<{ id: number; x: number } | null>(null);
