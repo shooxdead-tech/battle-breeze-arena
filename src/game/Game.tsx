@@ -225,20 +225,19 @@ const World = memo(function World({ s, onHud, cur, performanceMode }: { s: State
   );
 });
 
-function FpsCounter() {
-  const [fps, setFps] = useState(0);
+function FpsMonitor({ onUpdate }: { onUpdate: (fps: number) => void }) {
   const frames = useRef(0);
   const elapsed = useRef(0);
   useFrame((_, delta) => {
     frames.current++;
     elapsed.current += delta;
     if (elapsed.current >= 0.5) {
-      setFps(Math.round(frames.current / elapsed.current));
+      onUpdate(Math.round(frames.current / elapsed.current));
       frames.current = 0;
       elapsed.current = 0;
     }
   });
-  return <div className="pointer-events-none absolute right-3 top-16 z-30 rounded-md bg-black/70 px-2 py-1 font-mono text-xs font-bold text-lime-300">FPS: {fps}</div>;
+  return null;
 }
 
 function Joystick() {
@@ -359,6 +358,7 @@ export default function Game() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [performanceMode, setPerformanceMode] = useState(false);
   const [showFps, setShowFps] = useState(false);
+  const [fps, setFps] = useState(0);
   useEffect(() => { setLayout(loadLayout()); }, []);
   const look = useRef<{ id: number; x: number; y: number } | null>(null);
   const lobbyYaw = useRef(0);
@@ -415,8 +415,9 @@ export default function Game() {
       onPointerCancel={(e) => { look.current = null; lobbyDrag.current = null; if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId); }}>
       <Canvas dpr={performanceMode ? [0.35, 0.5] : [0.75, 1.25]} gl={{ antialias: false, powerPreference: "high-performance" }} camera={{ fov: 70, near: 0.1, far: 120, position: [0, 3, -5] }}>
         {started ? <World key={run} s={s} onHud={onHud} cur={s.inv[s.slot] ?? "pickaxe"} performanceMode={performanceMode} /> : <Lobby yaw={lobbyYaw} />}
-        {showFps && <FpsCounter />}
+        {showFps && <FpsMonitor onUpdate={setFps} />}
       </Canvas>
+      {showFps && started && <div className="pointer-events-none absolute right-3 top-16 z-30 rounded-md bg-black/70 px-2 py-1 font-mono text-xs font-bold text-lime-300">FPS: {fps}</div>}
 
       {!started && (
         <>
