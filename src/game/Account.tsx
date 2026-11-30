@@ -14,8 +14,7 @@ async function rpc<T>(fn:string,args:Record<string,unknown>):Promise<T>{
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      "apikey": SUPABASE_PUBLISHABLE_KEY,
-      "Authorization": `Bearer ${SUPABASE_PUBLISHABLE_KEY}`
+      "apikey": SUPABASE_PUBLISHABLE_KEY
     },
     body: JSON.stringify(args)
   });
