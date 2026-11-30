@@ -26,10 +26,14 @@ const input: Input & { keys: Set<string>; joy: { x: number; y: number }; yaw: nu
   mx: 0, mz: 0, ax: 0, ay: 0, az: 1, firing: false, jump: false, keys: new Set(), joy: { x: 0, y: 0 }, yaw: 0, pitch: 0.15, touchFire: false, mouseFire: false, touch: false, jumpBtn: false,
 };
 
-function grassTexture(flat: boolean) {
-  const c = document.createElement("canvas"); c.width = c.height = 128;
+function grassTexture(flat: boolean, pixelated = false) {
+  const c = document.createElement("canvas");
+  c.width = c.height = pixelated ? 1 : 128;
   const g = c.getContext("2d")!;
-  if (flat) {
+  if (pixelated) {
+    g.fillStyle = flat ? "#7fb5e6" : "#6f9a3c";
+    g.fillRect(0, 0, 1, 1);
+  } else if (flat) {
     g.fillStyle = "#7fb5e6"; g.fillRect(0, 0, 128, 128); g.strokeStyle = "#5d97cf"; g.lineWidth = 3; g.strokeRect(0, 0, 128, 128);
   } else {
     g.fillStyle = "#6f9a3c"; g.fillRect(0, 0, 128, 128);
@@ -97,12 +101,12 @@ function Lobby({ yaw }: { yaw: React.MutableRefObject<number> }) {
   );
 }
 
-const World = memo(function World({ s, onHud, cur }: { s: State; onHud: () => void; cur: WeaponId }) {
+const World = memo(function World({ s, onHud, cur, performanceMode }: { s: State; onHud: () => void; cur: WeaponId; performanceMode: boolean }) {
   const { camera } = useThree();
   const player = useRef<THREE.Group | null>(null);
   const bots = useRef<(THREE.Group | null)[]>([]);
   const zone = useRef<THREE.Mesh>(null);
-  const tex = useMemo(() => grassTexture(s.mode !== "normal"), [s]);
+  const tex = useMemo(() => grassTexture(s.mode !== "normal", performanceMode), [s.mode, performanceMode]);
   const hudT = useRef(0);
   const ready = useRef(false);
   const camTarget = useMemo(() => new THREE.Vector3(), []);
@@ -221,6 +225,22 @@ const World = memo(function World({ s, onHud, cur }: { s: State; onHud: () => vo
   );
 });
 
+function FpsCounter() {
+  const [fps, setFps] = useState(0);
+  const frames = useRef(0);
+  const elapsed = useRef(0);
+  useFrame((_, delta) => {
+    frames.current++;
+    elapsed.current += delta;
+    if (elapsed.current >= 0.5) {
+      setFps(Math.round(frames.current / elapsed.current));
+      frames.current = 0;
+      elapsed.current = 0;
+    }
+  });
+  return <div className="pointer-events-none absolute right-3 top-16 z-30 rounded-md bg-black/70 px-2 py-1 font-mono text-xs font-bold text-lime-300">FPS: {fps}</div>;
+}
+
 function Joystick() {
   const [knob, setKnob] = useState({ x: 0, y: 0 });
   const origin = useRef<{ x: number; y: number; id: number } | null>(null);
@@ -336,6 +356,9 @@ export default function Game() {
   const onHud = useCallback(() => tick((n) => n + 1), []);
   const [layout, setLayout] = useState<Layout>(DEFAULT_LAYOUT);
   const [editing, setEditing] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [performanceMode, setPerformanceMode] = useState(false);
+  const [showFps, setShowFps] = useState(false);
   useEffect(() => { setLayout(loadLayout()); }, []);
   const look = useRef<{ id: number; x: number; y: number } | null>(null);
   const lobbyYaw = useRef(0);
@@ -390,8 +413,9 @@ export default function Game() {
       }}
       onPointerUp={(e) => { lobbyDrag.current = null; if (e.pointerType === "mouse") input.mouseFire = false; if (look.current?.id === e.pointerId) look.current = null; if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId); }}
       onPointerCancel={(e) => { look.current = null; lobbyDrag.current = null; if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId); }}>
-      <Canvas dpr={[0.75, 1.25]} gl={{ antialias: false, powerPreference: "high-performance" }} camera={{ fov: 70, near: 0.1, far: 120, position: [0, 3, -5] }}>
-        {started ? <World key={run} s={s} onHud={onHud} cur={s.inv[s.slot] ?? "pickaxe"} /> : <Lobby yaw={lobbyYaw} />}
+      <Canvas dpr={performanceMode ? [0.35, 0.5] : [0.75, 1.25]} gl={{ antialias: false, powerPreference: "high-performance" }} camera={{ fov: 70, near: 0.1, far: 120, position: [0, 3, -5] }}>
+        {started ? <World key={run} s={s} onHud={onHud} cur={s.inv[s.slot] ?? "pickaxe"} performanceMode={performanceMode} /> : <Lobby yaw={lobbyYaw} />}
+        {showFps && <FpsCounter />}
       </Canvas>
 
       {!started && (
@@ -407,7 +431,8 @@ export default function Game() {
                 <div className="text-sm font-black">{m.name}</div><div className="text-[10px] text-blue-100">{m.desc}</div>
               </button>
             ))}
-            <button onClick={() => setEditing(true)} className="rounded-lg border-2 border-white/20 bg-blue-900/60 py-1.5 text-sm font-bold text-white">⚙️ Ajustar botões</button>
+            <button onClick={() => setSettingsOpen(true)} className="rounded-lg border-2 border-white/20 bg-blue-900/60 py-1.5 text-sm font-bold text-white">⚙️ Configurações</button>
+            <button onClick={() => setEditing(true)} className="rounded-lg border-2 border-white/20 bg-blue-900/60 py-1.5 text-sm font-bold text-white">🎮 Ajustar botões</button>
             <button onClick={play} className="mt-1 rounded-xl bg-yellow-400 py-3 text-2xl font-black text-blue-900 shadow-lg hover:bg-yellow-300 active:scale-95">JOGAR</button>
           </div>
         </>
@@ -420,7 +445,7 @@ export default function Game() {
           </div>
           <div className="absolute inset-x-0 top-0 flex items-start justify-between p-2 text-white">
             <div className="flex items-center gap-2">
-              <button onPointerDown={(e) => e.stopPropagation()} onClick={() => setEditing(true)} className="rounded-lg bg-black/50 px-2 py-1.5 text-xs font-bold">⚙️</button>
+              <button onPointerDown={(e) => e.stopPropagation()} onClick={() => setSettingsOpen(true)} className="rounded-lg bg-black/50 px-2 py-1.5 text-xs font-bold">⚙️</button>
               <button onPointerDown={(e) => e.stopPropagation()} onClick={toLobby} className="rounded-lg bg-black/50 px-2 py-1.5 text-xs font-bold">✕ Sair</button>
               <div className="pointer-events-none rounded-lg bg-black/45 px-3 py-1.5 text-sm font-bold">{s.bots.length > 0 && `👥 ${alive(s).length} · 💀 ${s.kills} · `}🪵 {s.infinite ? "∞" : s.wood}</div>
             </div>
@@ -446,6 +471,25 @@ export default function Game() {
         </div>
       )}
 
+      {settingsOpen && (
+        <div className="absolute inset-0 z-[60] flex items-center justify-center bg-black/75 p-4" onPointerDown={(e) => e.stopPropagation()}>
+          <div className="w-full max-w-sm rounded-2xl border border-white/20 bg-slate-900 p-4 text-white shadow-2xl">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-lg font-black">⚙️ Configurações</h2>
+              <button onClick={() => setSettingsOpen(false)} className="rounded-lg bg-white/15 px-3 py-1.5 text-sm font-bold">Fechar</button>
+            </div>
+            <label className="mb-3 flex items-center justify-between gap-3 rounded-xl bg-white/10 p-3">
+              <span><b>🚀 Desempenho máximo</b><small className="block text-xs text-slate-300">Textura 1×1 e resolução reduzida para priorizar FPS.</small></span>
+              <input type="checkbox" checked={performanceMode} onChange={(e) => setPerformanceMode(e.target.checked)} className="h-5 w-5 accent-lime-400" />
+            </label>
+            <label className="flex items-center justify-between gap-3 rounded-xl bg-white/10 p-3">
+              <span><b>📊 Mostrar FPS</b><small className="block text-xs text-slate-300">Exibe a taxa de quadros durante a partida.</small></span>
+              <input type="checkbox" checked={showFps} onChange={(e) => setShowFps(e.target.checked)} className="h-5 w-5 accent-lime-400" />
+            </label>
+            <p className="mt-3 text-[11px] text-slate-400">O ganho depende do aparelho e da cena; não é possível garantir aumento de 1000×.</p>
+          </div>
+        </div>
+      )}
       {editing && <LayoutEditor initial={layout} onClose={(l) => { if (l) { setLayout(l); saveLayout(l); } setEditing(false); }} />}
 
       <div className="absolute inset-0 z-50 hidden flex-col items-center justify-center gap-3 bg-blue-900 text-white pointer-coarse:portrait:flex">
