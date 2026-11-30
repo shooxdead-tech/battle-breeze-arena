@@ -28,3 +28,7 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Game
+- Game rules live in src/game/sim.ts (no React/three imports); src/game/Game.tsx only draws state and reads input. Why: physics/rules stay testable in src/test/sim.test.ts.
+- Characters and art are original and procedural; never copy Free Fire names, assets or catchphrases. Why: avoid trademark/copyright issues.
