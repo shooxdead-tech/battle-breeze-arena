@@ -128,7 +128,7 @@ const World = memo(function World({ s, onHud, cur, performanceMode }: { s: State
   const drops = useRef<THREE.InstancedMesh>(null);
   const weaponGroup = useRef<THREE.Group>(null);
   const lastRev = useRef(-1);
-  const RAMP_LEN = Math.hypot(GRID, LEVEL_H), RAMP_TILT = -Math.atan2(LEVEL_H, GRID);
+  const RAMP_LEN = Math.hypot(GRID, LEVEL_H);
 
   useFrame((_, d) => {
     const dt = Math.min(d, 0.05);
