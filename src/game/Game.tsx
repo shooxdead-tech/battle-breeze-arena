@@ -228,7 +228,7 @@ function Joystick() {
   const end = () => { origin.current = null; setKnob({ x: 0, y: 0 }); input.joy.x = 0; input.joy.y = 0; };
   return (
     <div className="relative h-28 w-28 touch-none rounded-full border-2 border-white/40 bg-black/20"
-      onPointerDown={(e) => { e.stopPropagation(); input.touch = true; const r = e.currentTarget.getBoundingClientRect(); origin.current = { x: r.left + r.width / 2, y: r.top + r.height / 2, id: e.pointerId }; e.currentTarget.setPointerCapture(e.pointerId); move(e); }}
+      onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); input.touch = true; const r = e.currentTarget.getBoundingClientRect(); origin.current = { x: r.left + r.width / 2, y: r.top + r.height / 2, id: e.pointerId }; e.currentTarget.setPointerCapture(e.pointerId); move(e); }}
       onPointerMove={move} onPointerUp={end} onPointerCancel={end}>
       <div className="absolute left-1/2 top-1/2 h-12 w-12 rounded-full bg-white/70" style={{ transform: `translate(calc(-50% + ${knob.x}px), calc(-50% + ${knob.y}px))` }} />
     </div>
@@ -238,8 +238,9 @@ function Joystick() {
 function Btn({ label, className, onDown, onUp, children }: { label: string; className: string; onDown: () => void; onUp?: () => void; children: React.ReactNode }) {
   return (
     <button aria-label={label} className={`touch-none rounded-full border-2 border-white/60 text-white active:scale-95 ${className}`}
-      onPointerDown={(e) => { e.stopPropagation(); if (e.pointerType !== "mouse") input.touch = true; onDown(); }}
-      onPointerUp={onUp} onPointerCancel={onUp}>{children}</button>
+      onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId); if (e.pointerType !== "mouse") input.touch = true; onDown(); }}
+      onPointerUp={(e) => { e.stopPropagation(); if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId); onUp?.(); }}
+      onPointerCancel={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId); onUp?.(); }}>{children}</button>
   );
 }
 
@@ -259,11 +260,11 @@ function saveLayout(l: Layout) { try { localStorage.setItem(LAYOUT_KEY, JSON.str
 
 function Movable({ id, layout, editing, selected, onSelect, onMove, children }: { id: Ctrl; layout: Layout; editing?: boolean; selected?: boolean; onSelect?: (id: Ctrl) => void; onMove?: (id: Ctrl, x: number, y: number) => void; children: React.ReactNode }) {
   const l = layout[id];
-  const pos = (e: React.PointerEvent) => onMove?.(id, Math.max(3, Math.min(97, (e.clientX / window.innerWidth) * 100)), Math.max(5, Math.min(95, (e.clientY / window.innerHeight) * 100)));
+  const pos = (e: React.PointerEvent) => { const root = document.getElementById("game-wrap"); const r = root?.getBoundingClientRect(); if (!r) return; onMove?.(id, Math.max(3, Math.min(97, ((e.clientX - r.left) / r.width) * 100)), Math.max(5, Math.min(95, ((e.clientY - r.top) / r.height) * 100))); };
   return (
     <div className="absolute" style={{ left: `${l.x}%`, top: `${l.y}%`, transform: `translate(-50%, -50%) scale(${l.s})` }}
       {...(editing ? {
-        onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => { e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId); onSelect?.(id); },
+        onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => { e.preventDefault(); e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId); onSelect?.(id); },
         onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) pos(e); },
       } : {})}>
       <div className={editing ? "pointer-events-none" : ""}>{children}</div>
@@ -365,22 +366,25 @@ export default function Game() {
   void DIRS;
 
   return (
-    <div id="game-wrap" className="relative h-dvh w-full select-none overflow-hidden bg-blue-700 font-sans"
+    <div id="game-wrap" className="relative h-dvh w-full select-none touch-none overscroll-none overflow-hidden bg-blue-700 font-sans"
       onPointerDown={(e) => {
         if (!started) { lobbyDrag.current = { id: e.pointerId, x: e.clientX }; return; }
         if (!playing) return;
         if (e.pointerType === "mouse") { input.touch = false; if (!document.pointerLockElement) e.currentTarget.requestPointerLock?.(); else input.mouseFire = true; return; }
-        input.touch = true; look.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+        e.preventDefault();
+        input.touch = true;
+        if (!look.current) { e.currentTarget.setPointerCapture(e.pointerId); look.current = { id: e.pointerId, x: e.clientX, y: e.clientY }; }
       }}
       onPointerMove={(e) => {
         const ld = lobbyDrag.current;
         if (ld && ld.id === e.pointerId) { lobbyYaw.current += (e.clientX - ld.x) * 0.012; ld.x = e.clientX; return; }
         const l = look.current; if (!l || l.id !== e.pointerId) return;
+        e.preventDefault();
         input.yaw -= (e.clientX - l.x) * TOUCH_SENS; input.pitch = Math.max(-0.5, Math.min(0.9, input.pitch + (e.clientY - l.y) * TOUCH_SENS));
         l.x = e.clientX; l.y = e.clientY;
       }}
-      onPointerUp={(e) => { lobbyDrag.current = null; if (e.pointerType === "mouse") input.mouseFire = false; if (look.current?.id === e.pointerId) look.current = null; }}
-      onPointerCancel={() => { look.current = null; lobbyDrag.current = null; }}>
+      onPointerUp={(e) => { lobbyDrag.current = null; if (e.pointerType === "mouse") input.mouseFire = false; if (look.current?.id === e.pointerId) look.current = null; if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId); }}
+      onPointerCancel={(e) => { look.current = null; lobbyDrag.current = null; if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId); }}>
       <Canvas dpr={[0.75, 1.25]} gl={{ antialias: false, powerPreference: "high-performance" }} camera={{ fov: 70, near: 0.1, far: 120, position: [0, 3, -5] }}>
         {started ? <World key={run} s={s} onHud={onHud} cur={s.inv[s.slot] ?? "pickaxe"} /> : <Lobby yaw={lobbyYaw} />}
       </Canvas>
