@@ -7,11 +7,11 @@ import {
 } from "./sim";
 
 // Feel constants
-const CAM_DIST = 4.2;
-const CAM_HEIGHT = 2.1;
-const SHOULDER = 0.9;
+const CAM_DIST = 5.4;
+const CAM_HEIGHT = 2.4;
+const SHOULDER = 0.55;
 const MOUSE_SENS = 0.0025;
-const TOUCH_SENS = 0.006;
+const TOUCH_SENS = 0.0045;
 const AIM_ASSIST = 0.12;
 
 const WEAPON_ICON: Record<WeaponId, string> = { pickaxe: "⛏️", rifle: "🔫", shotgun: "💥", sniper: "🎯" };
@@ -139,7 +139,7 @@ const World = memo(function World({ s, onHud, cur, performanceMode }: { s: State
     input.mx = fx * fwd + rx * side; input.mz = fz * fwd + rz * side;
     const p = s.player;
     const cp = Math.cos(input.pitch);
-    look.set(p.x + fx * 10 + rx * SHOULDER, p.y + 1.4 - Math.sin(input.pitch) * 4, p.z + fz * 10 + rz * SHOULDER);
+    look.set(p.x + fx * 8 + rx * SHOULDER, p.y + 1.45 - Math.sin(input.pitch) * 3, p.z + fz * 8 + rz * SHOULDER);
     let ax = look.x - p.x, ay = look.y - (p.y + 1.1), az = look.z - p.z;
     if (input.touch) {
       let best = AIM_ASSIST;
@@ -171,9 +171,12 @@ const World = memo(function World({ s, onHud, cur, performanceMode }: { s: State
         else if (kind === "floor") { dummy.position.set(pc.x, base - 0.05, pc.z); dummy.rotation.set(0, 0, 0); }
         else {
           dummy.position.set(pc.x, base + LEVEL_H / 2, pc.z);
-          // Match the collision/surface direction in sim.ts: the ramp rises along DIRS[pc.dir].
-          // YXZ applies world yaw first, then the local X slope, keeping the high end aligned.
-          dummy.rotation.set(RAMP_TILT, (pc.dir * Math.PI) / 2, 0, "YXZ");
+          // Align the ramp's long axis with the exact uphill vector used by surfaceOf().
+          const [rdx, rdz] = DIRS[pc.dir]!;
+          dummy.quaternion.setFromUnitVectors(
+            new THREE.Vector3(0, 0, 1),
+            new THREE.Vector3(rdx * GRID, LEVEL_H, rdz * GRID).normalize(),
+          );
         }
         dummy.scale.setScalar(show ? 1 : 0); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix);
         if (show) { const hpk = Math.max(0.35, pc.hp / 220); m.setColorAt(i, tmpColor.set(pc.map ? "#b98b5a" : "#5ba8e8").multiplyScalar(0.6 + hpk * 0.4)); }
@@ -298,6 +301,9 @@ function Movable({ id, layout, editing, selected, onSelect, onMove, children }: 
 }
 
 function ControlSet({ layout, s, canBuild, doBuild, refresh, edit }: { layout: Layout; s: State | null; canBuild: boolean; doBuild: (k: PieceKind) => void; refresh: () => void; edit?: { selected: Ctrl | null; onSelect: (c: Ctrl) => void; onMove: (c: Ctrl, x: number, y: number) => void } }) {
+  const rampTimer = useRef<number | null>(null);
+  const stopRamp = () => { if (rampTimer.current !== null) { window.clearInterval(rampTimer.current); rampTimer.current = null; } };
+  useEffect(() => () => stopRamp(), []);
   const m = (id: Ctrl, child: React.ReactNode) => (
     <Movable key={id} id={id} layout={layout} editing={!!edit} selected={edit?.selected === id} {...(edit ? { onSelect: edit.onSelect, onMove: edit.onMove } : {})}>{child}</Movable>
   );
@@ -309,7 +315,15 @@ function ControlSet({ layout, s, canBuild, doBuild, refresh, edit }: { layout: L
       {m("jump", <Btn label="Pular" className="h-14 w-14 bg-black/50 text-xl" onDown={() => { input.jumpBtn = true; }} onUp={() => { input.jumpBtn = false; }}>⤒</Btn>)}
       {m("reload", <Btn label="Recarregar" className="h-12 w-12 bg-black/50 text-sm" onDown={() => { if (s) startReload(s); }}>R</Btn>)}
       {([["wall", "🧱", "Parede"], ["floor", "⬛", "Piso"], ["ramp", "📐", "Escada"]] as const).map(([k, icon, name]) => m(k,
-        <Btn label={name} className={`flex h-12 w-12 flex-col items-center justify-center text-lg leading-none ${canBuild ? "bg-sky-600/80" : "bg-neutral-600/70"}`} onDown={() => doBuild(k)}>
+        <Btn label={name} className={`flex h-12 w-12 flex-col items-center justify-center text-lg leading-none ${canBuild ? "bg-sky-600/80" : "bg-neutral-600/70"}`}
+          onDown={() => {
+            if (k === "ramp") {
+              stopRamp();
+              doBuild("ramp");
+              rampTimer.current = window.setInterval(() => doBuild("ramp"), 240);
+            } else doBuild(k);
+          }}
+          onUp={k === "ramp" ? stopRamp : undefined}>
           {icon}<span className="text-[8px] font-bold">{name}</span>
         </Btn>))}
       {m("slots", <div className="flex gap-1">
@@ -377,7 +391,7 @@ export default function Game() {
       tick((n) => n + 1);
     };
     const up = (e: KeyboardEvent) => input.keys.delete(e.key.toLowerCase());
-    const mm = (e: MouseEvent) => { if (document.pointerLockElement) { input.yaw -= e.movementX * MOUSE_SENS; input.pitch = Math.max(-0.5, Math.min(0.9, input.pitch + e.movementY * MOUSE_SENS)); } };
+    const mm = (e: MouseEvent) => { if (document.pointerLockElement) { input.yaw -= e.movementX * MOUSE_SENS; input.pitch = Math.max(-0.45, Math.min(0.7, input.pitch + e.movementY * MOUSE_SENS)); } };
     window.addEventListener("keydown", down); window.addEventListener("keyup", up); window.addEventListener("mousemove", mm);
     return () => { window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); window.removeEventListener("mousemove", mm); };
   }, [s, started]);
@@ -408,7 +422,7 @@ export default function Game() {
         if (ld && ld.id === e.pointerId) { lobbyYaw.current += (e.clientX - ld.x) * 0.012; ld.x = e.clientX; return; }
         const l = look.current; if (!l || l.id !== e.pointerId) return;
         e.preventDefault();
-        input.yaw -= (e.clientX - l.x) * TOUCH_SENS; input.pitch = Math.max(-0.5, Math.min(0.9, input.pitch + (e.clientY - l.y) * TOUCH_SENS));
+        input.yaw -= (e.clientX - l.x) * TOUCH_SENS; input.pitch = Math.max(-0.45, Math.min(0.7, input.pitch + (e.clientY - l.y) * TOUCH_SENS));
         l.x = e.clientX; l.y = e.clientY;
       }}
       onPointerUp={(e) => { lobbyDrag.current = null; if (e.pointerType === "mouse") input.mouseFire = false; if (look.current?.id === e.pointerId) look.current = null; if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId); }}
