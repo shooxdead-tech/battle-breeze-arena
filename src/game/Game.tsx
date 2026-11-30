@@ -1,5 +1,5 @@
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import {
   createState, step, alive, build, nearChest, openChest, selectSlot, startReload,
@@ -97,7 +97,7 @@ function Lobby({ yaw }: { yaw: React.MutableRefObject<number> }) {
   );
 }
 
-function World({ s, onHud }: { s: State; onHud: () => void }) {
+const World = memo(function World({ s, onHud, cur }: { s: State; onHud: () => void; cur: WeaponId }) {
   const { camera } = useThree();
   const player = useRef<THREE.Group | null>(null);
   const bots = useRef<(THREE.Group | null)[]>([]);
@@ -123,6 +123,7 @@ function World({ s, onHud }: { s: State; onHud: () => void }) {
   const chests = useRef<THREE.InstancedMesh>(null);
   const drops = useRef<THREE.InstancedMesh>(null);
   const weaponGroup = useRef<THREE.Group>(null);
+  const lastRev = useRef(-1);
   const RAMP_LEN = Math.hypot(GRID, LEVEL_H), RAMP_TILT = -Math.atan2(LEVEL_H, GRID);
 
   useFrame((_, d) => {
@@ -152,11 +153,12 @@ function World({ s, onHud }: { s: State; onHud: () => void }) {
 
     if (player.current) { player.current.position.set(p.x, p.y, p.z); player.current.rotation.y = y; player.current.visible = p.alive; }
     if (weaponGroup.current) weaponGroup.current.rotation.x = s.swing > 0 ? Math.sin((s.swing / 0.25) * Math.PI) * 1.2 : 0;
-    s.bots.forEach((b, i) => { const g = bots.current[i]; if (g) { g.position.set(b.x, b.y, b.z); g.rotation.y = b.yaw; g.visible = b.alive; } });
+    s.bots.forEach((b, i) => { const g = bots.current[i]; if (g) { g.position.set(b.x, b.y, b.z); g.rotation.y = b.yaw; g.visible = b.alive && Math.abs(b.x - p.x) + Math.abs(b.z - p.z) < 90; } });
     const bm = bullets.current;
     if (bm) { s.bullets.forEach((b, i) => { dummy.position.set(b.x, b.y, b.z); dummy.rotation.set(0, Math.atan2(b.vx, b.vz), 0); dummy.scale.setScalar(b.active ? 1 : 0); dummy.updateMatrix(); bm.setMatrixAt(i, dummy.matrix); }); bm.instanceMatrix.needsUpdate = true; }
     const meshes: [THREE.InstancedMesh | null, PieceKind][] = [[walls.current, "wall"], [floors.current, "floor"], [ramps.current, "ramp"]];
-    for (const [m, kind] of meshes) {
+    const piecesChanged = lastRev.current !== s.rev; lastRev.current = s.rev;
+    if (piecesChanged) for (const [m, kind] of meshes) {
       if (!m) continue;
       s.pieces.forEach((pc, i) => {
         const show = pc.alive && pc.kind === kind;
@@ -172,7 +174,7 @@ function World({ s, onHud }: { s: State; onHud: () => void }) {
     const pm = picks.current;
     if (pm) { s.pickups.forEach((pk, i) => { dummy.position.set(pk.x, 0.5, pk.z); dummy.rotation.set(0, s.t * 2, 0); dummy.scale.setScalar(pk.taken ? 0 : 1); dummy.updateMatrix(); pm.setMatrixAt(i, dummy.matrix); }); pm.instanceMatrix.needsUpdate = true; }
     const cm = chests.current;
-    if (cm) { s.chests.forEach((c, i) => { dummy.position.set(c.x, 0.4, c.z); dummy.rotation.set(0, 0, 0); dummy.scale.set(1, c.open ? 0.5 : 1, 1); dummy.updateMatrix(); cm.setMatrixAt(i, dummy.matrix); cm.setColorAt(i, tmpColor.set(c.open ? "#6b5a2e" : "#f5c542")); }); cm.instanceMatrix.needsUpdate = true; if (cm.instanceColor) cm.instanceColor.needsUpdate = true; }
+    if (cm && piecesChanged) { s.chests.forEach((c, i) => { dummy.position.set(c.x, 0.4, c.z); dummy.rotation.set(0, 0, 0); dummy.scale.set(1, c.open ? 0.5 : 1, 1); dummy.updateMatrix(); cm.setMatrixAt(i, dummy.matrix); cm.setColorAt(i, tmpColor.set(c.open ? "#6b5a2e" : "#f5c542")); }); cm.instanceMatrix.needsUpdate = true; if (cm.instanceColor) cm.instanceColor.needsUpdate = true; }
     const dm = drops.current;
     if (dm) { for (let i = 0; i < 40; i++) { const dr = s.drops[i]; const show = !!dr && !dr.taken; dummy.position.set(dr?.x ?? 0, (dr?.y ?? 0) + 0.6 + Math.sin(s.t * 3 + i) * 0.1, dr?.z ?? 0); dummy.rotation.set(0, s.t * 2, 0); dummy.scale.setScalar(show ? 1 : 0); dummy.updateMatrix(); dm.setMatrixAt(i, dummy.matrix); if (dr) dm.setColorAt(i, tmpColor.set(WEAPON_COLOR[dr.w])); } dm.instanceMatrix.needsUpdate = true; if (dm.instanceColor) dm.instanceColor.needsUpdate = true; }
     if (zone.current) { zone.current.visible = s.zone.on; zone.current.position.set(s.zone.x, 0, s.zone.z); zone.current.scale.set(s.zone.r, 1, s.zone.r); }
@@ -186,7 +188,6 @@ function World({ s, onHud }: { s: State; onHud: () => void }) {
   });
 
   const n = s.pieces.length;
-  const cur = s.inv[s.slot] ?? "pickaxe";
   return (
     <>
       <color attach="background" args={["#a9d8ef"]} />
@@ -213,7 +214,7 @@ function World({ s, onHud }: { s: State; onHud: () => void }) {
       <mesh ref={zone}><cylinderGeometry args={[1, 1, 40, 40, 1, true]} /><meshBasicMaterial color="#3fa9ff" transparent opacity={0.25} side={THREE.DoubleSide} depthWrite={false} fog={false} /></mesh>
     </>
   );
-}
+});
 
 function Joystick() {
   const [knob, setKnob] = useState({ x: 0, y: 0 });
@@ -226,7 +227,7 @@ function Joystick() {
   };
   const end = () => { origin.current = null; setKnob({ x: 0, y: 0 }); input.joy.x = 0; input.joy.y = 0; };
   return (
-    <div className="absolute bottom-5 left-5 h-28 w-28 touch-none rounded-full border-2 border-white/40 bg-black/20"
+    <div className="relative h-28 w-28 touch-none rounded-full border-2 border-white/40 bg-black/20"
       onPointerDown={(e) => { e.stopPropagation(); input.touch = true; const r = e.currentTarget.getBoundingClientRect(); origin.current = { x: r.left + r.width / 2, y: r.top + r.height / 2, id: e.pointerId }; e.currentTarget.setPointerCapture(e.pointerId); move(e); }}
       onPointerMove={move} onPointerUp={end} onPointerCancel={end}>
       <div className="absolute left-1/2 top-1/2 h-12 w-12 rounded-full bg-white/70" style={{ transform: `translate(calc(-50% + ${knob.x}px), calc(-50% + ${knob.y}px))` }} />
@@ -242,12 +243,94 @@ function Btn({ label, className, onDown, onUp, children }: { label: string; clas
   );
 }
 
+type Ctrl = "joy" | "fire" | "jump" | "reload" | "wall" | "floor" | "ramp" | "slots";
+type Layout = Record<Ctrl, { x: number; y: number; s: number }>;
+const CTRL_NAMES: Record<Ctrl, string> = { joy: "Joystick", fire: "Atirar", jump: "Pular", reload: "Recarregar", wall: "Parede", floor: "Piso", ramp: "Escada", slots: "Armas" };
+const DEFAULT_LAYOUT: Layout = {
+  joy: { x: 12, y: 74, s: 1 }, fire: { x: 91, y: 78, s: 1 }, jump: { x: 80, y: 58, s: 1 }, reload: { x: 78, y: 86, s: 1 },
+  wall: { x: 95, y: 22, s: 1 }, floor: { x: 95, y: 38, s: 1 }, ramp: { x: 95, y: 54, s: 1 }, slots: { x: 50, y: 74, s: 1 },
+};
+const LAYOUT_KEY = "ilha-brasa-layout";
+function loadLayout(): Layout {
+  try { const raw = localStorage.getItem(LAYOUT_KEY); if (raw) return { ...DEFAULT_LAYOUT, ...(JSON.parse(raw) as Partial<Layout>) }; } catch { /* ignore */ }
+  return DEFAULT_LAYOUT;
+}
+function saveLayout(l: Layout) { try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(l)); } catch { /* ignore */ } }
+
+function Movable({ id, layout, editing, selected, onSelect, onMove, children }: { id: Ctrl; layout: Layout; editing?: boolean; selected?: boolean; onSelect?: (id: Ctrl) => void; onMove?: (id: Ctrl, x: number, y: number) => void; children: React.ReactNode }) {
+  const l = layout[id];
+  const pos = (e: React.PointerEvent) => onMove?.(id, Math.max(3, Math.min(97, (e.clientX / window.innerWidth) * 100)), Math.max(5, Math.min(95, (e.clientY / window.innerHeight) * 100)));
+  return (
+    <div className="absolute" style={{ left: `${l.x}%`, top: `${l.y}%`, transform: `translate(-50%, -50%) scale(${l.s})` }}
+      {...(editing ? {
+        onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => { e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId); onSelect?.(id); },
+        onPointerMove: (e: React.PointerEvent<HTMLDivElement>) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) pos(e); },
+      } : {})}>
+      <div className={editing ? "pointer-events-none" : ""}>{children}</div>
+      {editing && <div className={`pointer-events-none absolute -inset-1.5 rounded-xl border-2 ${selected ? "border-yellow-300" : "border-dashed border-white/50"}`} />}
+    </div>
+  );
+}
+
+function ControlSet({ layout, s, canBuild, doBuild, refresh, edit }: { layout: Layout; s: State | null; canBuild: boolean; doBuild: (k: PieceKind) => void; refresh: () => void; edit?: { selected: Ctrl | null; onSelect: (c: Ctrl) => void; onMove: (c: Ctrl, x: number, y: number) => void } }) {
+  const m = (id: Ctrl, child: React.ReactNode) => (
+    <Movable key={id} id={id} layout={layout} editing={!!edit} selected={edit?.selected === id} {...(edit ? { onSelect: edit.onSelect, onMove: edit.onMove } : {})}>{child}</Movable>
+  );
+  const cur = s?.inv[s.slot] ?? "pickaxe";
+  return (
+    <>
+      {m("joy", <Joystick />)}
+      {m("fire", <Btn label="Atirar" className="h-20 w-20 bg-orange-500/80 text-2xl" onDown={() => { input.touchFire = true; }} onUp={() => { input.touchFire = false; }}>{WEAPON_ICON[cur]}</Btn>)}
+      {m("jump", <Btn label="Pular" className="h-14 w-14 bg-black/50 text-xl" onDown={() => { input.jumpBtn = true; }} onUp={() => { input.jumpBtn = false; }}>⤒</Btn>)}
+      {m("reload", <Btn label="Recarregar" className="h-12 w-12 bg-black/50 text-sm" onDown={() => { if (s) startReload(s); }}>R</Btn>)}
+      {([["wall", "🧱", "Parede"], ["floor", "⬛", "Piso"], ["ramp", "📐", "Escada"]] as const).map(([k, icon, name]) => m(k,
+        <Btn label={name} className={`flex h-12 w-12 flex-col items-center justify-center text-lg leading-none ${canBuild ? "bg-sky-600/80" : "bg-neutral-600/70"}`} onDown={() => doBuild(k)}>
+          {icon}<span className="text-[8px] font-bold">{name}</span>
+        </Btn>))}
+      {m("slots", <div className="flex gap-1">
+        {[0, 1, 2, 3].map((i) => { const w = s?.inv[i] ?? (s ? undefined : (["pickaxe", "rifle", "shotgun", "sniper"] as const)[i]); return (
+          <button key={i} aria-label={w ? WEAPONS[w].name : "Vazio"} onPointerDown={(e) => { e.stopPropagation(); if (s) { selectSlot(s, i); refresh(); } }}
+            className={`h-11 w-11 rounded-md border-2 text-lg ${i === (s?.slot ?? 0) ? "border-yellow-300 bg-black/60" : "border-white/30 bg-black/35"}`}>{w ? WEAPON_ICON[w] : ""}</button>
+        ); })}
+      </div>)}
+    </>
+  );
+}
+
+function Controls(props: { layout: Layout; s: State; canBuild: boolean; doBuild: (k: PieceKind) => void; refresh: () => void }) {
+  return <ControlSet {...props} />;
+}
+
+function LayoutEditor({ initial, onClose }: { initial: Layout; onClose: (l: Layout | null) => void }) {
+  const [l, setL] = useState<Layout>(initial);
+  const [sel, setSel] = useState<Ctrl | null>(null);
+  const size = (d: number) => { if (sel) setL((o) => ({ ...o, [sel]: { ...o[sel], s: Math.max(0.6, Math.min(1.8, +(o[sel].s + d).toFixed(2))) } })); };
+  return (
+    <div className="absolute inset-0 z-40 bg-slate-800/95" onPointerDown={(e) => e.stopPropagation()}>
+      <div className="absolute left-1/2 top-2 z-10 flex -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 rounded-xl bg-black/60 p-1.5 text-xs font-bold text-white">
+        <span className="px-2">{sel ? CTRL_NAMES[sel] : "Arraste os botões"}</span>
+        <button onClick={() => size(-0.1)} disabled={!sel} className="rounded bg-white/15 px-2.5 py-1 disabled:opacity-40">− Menor</button>
+        <button onClick={() => size(0.1)} disabled={!sel} className="rounded bg-white/15 px-2.5 py-1 disabled:opacity-40">+ Maior</button>
+        <button onClick={() => setL(DEFAULT_LAYOUT)} className="rounded bg-white/15 px-2.5 py-1">Redefinir</button>
+        <button onClick={() => onClose(null)} className="rounded bg-white/15 px-2.5 py-1">Cancelar</button>
+        <button onClick={() => onClose(l)} className="rounded bg-yellow-400 px-3 py-1 text-blue-900">Salvar</button>
+      </div>
+      <ControlSet layout={l} s={null} canBuild doBuild={() => {}} refresh={() => {}}
+        edit={{ selected: sel, onSelect: setSel, onMove: (c, x, y) => setL((o) => ({ ...o, [c]: { ...o[c], x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 } })) }} />
+    </div>
+  );
+}
+
 export default function Game() {
   const [mode, setMode] = useState<Mode>("normal");
   const [run, setRun] = useState(0);
   const [started, setStarted] = useState(false);
   const s = useMemo(() => createState(mode), [mode, run]);
   const [, tick] = useState(0);
+  const onHud = useCallback(() => tick((n) => n + 1), []);
+  const [layout, setLayout] = useState<Layout>(DEFAULT_LAYOUT);
+  const [editing, setEditing] = useState(false);
+  useEffect(() => { setLayout(loadLayout()); }, []);
   const look = useRef<{ id: number; x: number; y: number } | null>(null);
   const lobbyYaw = useRef(0);
   const lobbyDrag = useRef<{ id: number; x: number } | null>(null);
@@ -299,7 +382,7 @@ export default function Game() {
       onPointerUp={(e) => { lobbyDrag.current = null; if (e.pointerType === "mouse") input.mouseFire = false; if (look.current?.id === e.pointerId) look.current = null; }}
       onPointerCancel={() => { look.current = null; lobbyDrag.current = null; }}>
       <Canvas dpr={[0.75, 1.25]} gl={{ antialias: false, powerPreference: "high-performance" }} camera={{ fov: 70, near: 0.1, far: 120, position: [0, 3, -5] }}>
-        {started ? <World key={run} s={s} onHud={() => tick((n) => n + 1)} /> : <Lobby yaw={lobbyYaw} />}
+        {started ? <World key={run} s={s} onHud={onHud} cur={s.inv[s.slot] ?? "pickaxe"} /> : <Lobby yaw={lobbyYaw} />}
       </Canvas>
 
       {!started && (
@@ -315,6 +398,7 @@ export default function Game() {
                 <div className="text-sm font-black">{m.name}</div><div className="text-[10px] text-blue-100">{m.desc}</div>
               </button>
             ))}
+            <button onClick={() => setEditing(true)} className="rounded-lg border-2 border-white/20 bg-blue-900/60 py-1.5 text-sm font-bold text-white">⚙️ Ajustar botões</button>
             <button onClick={play} className="mt-1 rounded-xl bg-yellow-400 py-3 text-2xl font-black text-blue-900 shadow-lg hover:bg-yellow-300 active:scale-95">JOGAR</button>
           </div>
         </>
@@ -327,34 +411,19 @@ export default function Game() {
           </div>
           <div className="absolute inset-x-0 top-0 flex items-start justify-between p-2 text-white">
             <div className="flex items-center gap-2">
+              <button onPointerDown={(e) => e.stopPropagation()} onClick={() => setEditing(true)} className="rounded-lg bg-black/50 px-2 py-1.5 text-xs font-bold">⚙️</button>
               <button onPointerDown={(e) => e.stopPropagation()} onClick={toLobby} className="rounded-lg bg-black/50 px-2 py-1.5 text-xs font-bold">✕ Sair</button>
               <div className="pointer-events-none rounded-lg bg-black/45 px-3 py-1.5 text-sm font-bold">{s.bots.length > 0 && `👥 ${alive(s).length} · 💀 ${s.kills} · `}🪵 {s.infinite ? "∞" : s.wood}</div>
             </div>
             <div className="pointer-events-none space-y-1 text-right text-xs">{s.feed.slice(0, 3).map((f, i) => <div key={i} className="rounded bg-black/40 px-2 py-0.5">{f.text}</div>)}</div>
           </div>
-          <div className="absolute bottom-2 left-1/2 w-64 -translate-x-1/2 text-center text-white">
-            <div className="mb-1 flex justify-center gap-1">
-              {[0, 1, 2, 3].map((i) => { const w = s.inv[i]; return (
-                <button key={i} aria-label={w ? WEAPONS[w].name : "Vazio"} onPointerDown={(e) => { e.stopPropagation(); selectSlot(s, i); tick((n) => n + 1); }}
-                  className={`h-11 w-11 rounded-md border-2 text-lg ${i === s.slot ? "border-yellow-300 bg-black/60" : "border-white/30 bg-black/35"}`}>{w ? WEAPON_ICON[w] : ""}</button>
-              ); })}
-            </div>
-            <div className="pointer-events-none mb-1 text-[11px] font-bold drop-shadow">{(() => { const w = s.inv[s.slot] ?? "pickaxe"; return s.reload > 0 ? "Recarregando..." : w === "pickaxe" ? "Picareta · quebre casas e árvores" : `${WEAPONS[w].name} ${s.mags[w]}/${WEAPONS[w].mag}`; })()}</div>
-            <div className="pointer-events-none h-2 overflow-hidden rounded-full bg-black/50"><div className="h-full bg-lime-400" style={{ width: `${Math.max(0, p.hp)}%` }} /></div>
-            {s.zone.on && Math.hypot(p.x - s.zone.x, p.z - s.zone.z) > s.zone.r && <div className="pointer-events-none mt-1 text-xs font-bold text-red-300">Fora da zona!</div>}
+          <div className="pointer-events-none absolute bottom-2 left-1/2 w-56 -translate-x-1/2 text-center text-white">
+            <div className="mb-1 text-[11px] font-bold drop-shadow">{(() => { const w = s.inv[s.slot] ?? "pickaxe"; return s.reload > 0 ? "Recarregando..." : w === "pickaxe" ? "Picareta · quebre casas e árvores" : `${WEAPONS[w].name} ${s.mags[w]}/${WEAPONS[w].mag}`; })()}</div>
+            <div className="h-2 overflow-hidden rounded-full bg-black/50"><div className="h-full bg-lime-400" style={{ width: `${Math.max(0, p.hp)}%` }} /></div>
+            {s.zone.on && Math.hypot(p.x - s.zone.x, p.z - s.zone.z) > s.zone.r && <div className="mt-1 text-xs font-bold text-red-300">Fora da zona!</div>}
           </div>
-          <Joystick />
           {chest && <Btn label="Abrir baú" className="absolute left-1/2 top-[58%] -translate-x-1/2 bg-yellow-500/90 px-4 py-2 text-sm font-black" onDown={() => { openChest(s); tick((n) => n + 1); }}>📦 Abrir baú</Btn>}
-          <div className="absolute right-3 top-14 flex flex-col gap-2">
-            {([["wall", "🧱", "Parede"], ["floor", "⬛", "Piso"], ["ramp", "📐", "Escada"]] as const).map(([k, icon, name]) => (
-              <Btn key={k} label={name} className={`flex h-12 w-12 flex-col items-center justify-center text-lg leading-none ${canBuild ? "bg-sky-600/80" : "bg-neutral-600/70"}`} onDown={() => doBuild(k)}>
-                {icon}<span className="text-[8px] font-bold">{name}</span>
-              </Btn>
-            ))}
-          </div>
-          <Btn label="Atirar" className="absolute bottom-6 right-5 h-20 w-20 bg-orange-500/80 text-2xl" onDown={() => { input.touchFire = true; }} onUp={() => { input.touchFire = false; }}>{WEAPON_ICON[s.inv[s.slot] ?? "pickaxe"]}</Btn>
-          <Btn label="Pular" className="absolute bottom-28 right-8 h-14 w-14 bg-black/50 text-xl" onDown={() => { input.jumpBtn = true; }} onUp={() => { input.jumpBtn = false; }}>⤒</Btn>
-          <Btn label="Recarregar" className="absolute bottom-6 right-28 h-12 w-12 bg-black/50 text-sm" onDown={() => startReload(s)}>R</Btn>
+          <Controls layout={layout} s={s} canBuild={canBuild} doBuild={doBuild} refresh={onHud} />
         </>
       )}
 
@@ -367,6 +436,8 @@ export default function Game() {
           </div>
         </div>
       )}
+
+      {editing && <LayoutEditor initial={layout} onClose={(l) => { if (l) { setLayout(l); saveLayout(l); } setEditing(false); }} />}
 
       <div className="absolute inset-0 z-50 hidden flex-col items-center justify-center gap-3 bg-blue-900 text-white pointer-coarse:portrait:flex">
         <div className="text-5xl">📱↻</div>

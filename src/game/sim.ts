@@ -45,6 +45,8 @@ export type State = {
   kills: number; wood: number; infinite: boolean;
   inv: WeaponId[]; slot: number; mags: Record<WeaponId, number>; reload: number; swing: number;
   status: "playing" | "won" | "dead"; feed: Feed[]; place: number;
+  /** Bumped whenever pieces or chests change, so renderers can skip unchanged frames. */
+  rev: number;
 };
 
 export type Input = { mx: number; mz: number; ax: number; ay: number; az: number; firing: boolean; jump: boolean };
@@ -105,7 +107,7 @@ export function createState(mode: Mode = "normal", seed = (Date.now() % 100000) 
     bullets: Array.from({ length: 100 }, () => ({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, owner: 0, dmg: 0, active: false })),
     kills: 0, wood: mode === "x1" ? 300 : 0, infinite: mode === "criativo",
     inv, slot: 0, mags: { pickaxe: 0, rifle: 30, shotgun: 5, sniper: 4 }, reload: 0, swing: 0,
-    status: "playing", feed: [], place: nBots + 1,
+    status: "playing", feed: [], place: nBots + 1, rev: 1,
   };
 }
 
@@ -197,6 +199,7 @@ export function build(s: State, kind: PieceKind): boolean {
   if (!slot) return false;
   Object.assign(slot, { kind, x, z, level, dir, hp: PIECE_HP, alive: true, map: false });
   if (!s.infinite) s.wood -= BUILD_COST;
+  s.rev++;
   return true;
 }
 
@@ -207,7 +210,7 @@ export function nearChest(s: State) {
 
 export function openChest(s: State): boolean {
   const c = nearChest(s); if (!c) return false;
-  c.open = true;
+  c.open = true; s.rev++;
   const n = 1 + Math.floor(Math.random() * 2);
   for (let i = 0; i < n; i++) {
     const a = Math.random() * Math.PI * 2;
@@ -241,7 +244,7 @@ function melee(s: State) {
     if (d < bd && inFront(pc.x, pc.z, 3.2, 0.2)) { bd = d; best = pc; }
   }
   if (best) {
-    best.hp -= 60;
+    best.hp -= 60; s.rev++;
     if (best.map) s.wood = Math.min(MAX_WOOD, s.wood + HARVEST_PIECE);
     if (best.hp <= 0) best.alive = false;
     return;
@@ -311,7 +314,7 @@ export function step(s: State, dt: number, inp: Input) {
     bl.x += bl.vx * sdt; bl.y += bl.vy * sdt; bl.z += bl.vz * sdt; bl.life -= sdt;
     if (bl.life <= 0 || bl.y < 0) { bl.active = false; continue; }
     const pc = s.pieces.find((q) => q.alive && (q.kind === "wall" ? wallHit(q, bl.x, bl.y, bl.z, 0.3) : (() => { const h = surfaceOf(q, bl.x, bl.z); return h !== null && Math.abs(h - bl.y) < 0.3; })()));
-    if (pc) { bl.active = false; pc.hp -= bl.dmg; if (pc.hp <= 0) pc.alive = false; continue; }
+    if (pc) { bl.active = false; pc.hp -= bl.dmg; s.rev++; if (pc.hp <= 0) pc.alive = false; continue; }
     if (bl.y < 3 && s.obstacles.some((o) => Math.hypot(o.x - bl.x, o.z - bl.z) < o.r)) { bl.active = false; continue; }
     for (const u of all) {
       if (!u.alive || u.id === bl.owner) continue;
