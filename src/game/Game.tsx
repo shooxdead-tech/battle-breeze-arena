@@ -385,7 +385,7 @@ function LayoutEditor({ initial, onClose }: { initial: Layout; onClose: (l: Layo
 }
 
 export default function Game() {
-  const { profile } = useAccount();
+  const { profile, saveSettings } = useAccount();
   const skinColors: Record<string, string> = { peixoto: "#2496d2", gatito: "#e99b36", goldem: "#f5c542", rick: "#36c9a5", esqueleto: "#d7dce5" };
   const skinColor = skinColors[profile?.equippedSkin ?? ""] ?? "#f08a24";
   const [mode, setMode] = useState<Mode>("normal");
@@ -401,15 +401,29 @@ export default function Game() {
   const [showFps, setShowFps] = useState(false);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [fps, setFps] = useState(0);
+  const settingsSync = useRef("");
   useEffect(() => {
-    setLayout(loadLayout());
     try {
+      const remote = profile?.settings as { performanceMode?: boolean; showFps?: boolean; mode?: Mode; layout?: Layout } | undefined;
       const raw = localStorage.getItem(settingsKey());
-      if (raw) { const saved = JSON.parse(raw) as { performanceMode?: boolean; showFps?: boolean; mode?: Mode }; setPerformanceMode(!!saved.performanceMode); setShowFps(!!saved.showFps); if (saved.mode) setMode(saved.mode); }
-    } catch { /* ignore invalid local settings */ }
+      const saved = remote && Object.keys(remote).length ? remote : raw ? JSON.parse(raw) as { performanceMode?: boolean; showFps?: boolean; mode?: Mode; layout?: Layout } : {};
+      setLayout(saved.layout ?? loadLayout());
+      setPerformanceMode(!!saved.performanceMode);
+      setShowFps(!!saved.showFps);
+      if (saved.mode) setMode(saved.mode);
+    } catch { setLayout(loadLayout()); }
     setSettingsLoaded(true);
-  }, []);
-  useEffect(() => { if (settingsLoaded) localStorage.setItem(settingsKey(), JSON.stringify({ performanceMode, showFps, mode })); }, [settingsLoaded, performanceMode, showFps, mode]);
+  }, [profile?.id]);
+  useEffect(() => {
+    if (!settingsLoaded) return;
+    const settings = { performanceMode, showFps, mode, layout };
+    localStorage.setItem(settingsKey(), JSON.stringify(settings));
+    const serialized = JSON.stringify(settings);
+    if (profile && serialized !== settingsSync.current) {
+      settingsSync.current = serialized;
+      void saveSettings(settings).catch((error) => console.warn("Não foi possível sincronizar as configurações:", error));
+    }
+  }, [settingsLoaded, profile?.id, performanceMode, showFps, mode, layout]);
   const look = useRef<{ id: number; x: number; y: number } | null>(null);
   const lobbyYaw = useRef(0);
   const lobbyDrag = useRef<{ id: number; x: number } | null>(null);
