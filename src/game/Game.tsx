@@ -423,7 +423,7 @@ export default function Game() {
       settingsSync.current = serialized;
       void saveSettings(settings).catch((error) => console.warn("Não foi possível sincronizar as configurações:", error));
     }
-  }, [settingsLoaded, profile?.id, performanceMode, showFps, mode, layout]);
+  }, [settingsLoaded, profile?.id, performanceMode, showFps, mode, layout, saveSettings]);
   const look = useRef<{ id: number; x: number; y: number } | null>(null);
   const lobbyYaw = useRef(0);
   const lobbyDrag = useRef<{ id: number; x: number } | null>(null);
