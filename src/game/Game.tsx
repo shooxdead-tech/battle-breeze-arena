@@ -171,9 +171,9 @@ const World = memo(function World({ s, onHud, cur, performanceMode }: { s: State
         else if (kind === "floor") { dummy.position.set(pc.x, base - 0.05, pc.z); dummy.rotation.set(0, 0, 0); }
         else {
           dummy.position.set(pc.x, base + LEVEL_H / 2, pc.z);
-          // Build the ramp in its local forward direction, then rotate it around the world Y axis.
-          dummy.rotation.set(0, (pc.dir * Math.PI) / 2, 0);
-          dummy.rotateX(RAMP_TILT);
+          // Match the collision/surface direction in sim.ts: the ramp rises along DIRS[pc.dir].
+          // YXZ applies world yaw first, then the local X slope, keeping the high end aligned.
+          dummy.rotation.set(RAMP_TILT, (pc.dir * Math.PI) / 2, 0, "YXZ");
         }
         dummy.scale.setScalar(show ? 1 : 0); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix);
         if (show) { const hpk = Math.max(0.35, pc.hp / 220); m.setColorAt(i, tmpColor.set(pc.map ? "#b98b5a" : "#5ba8e8").multiplyScalar(0.6 + hpk * 0.4)); }
@@ -413,7 +413,7 @@ export default function Game() {
       }}
       onPointerUp={(e) => { lobbyDrag.current = null; if (e.pointerType === "mouse") input.mouseFire = false; if (look.current?.id === e.pointerId) look.current = null; if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId); }}
       onPointerCancel={(e) => { look.current = null; lobbyDrag.current = null; if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId); }}>
-      <Canvas dpr={performanceMode ? [0.35, 0.5] : [0.75, 1.25]} gl={{ antialias: false, powerPreference: "high-performance" }} camera={{ fov: 70, near: 0.1, far: 120, position: [0, 3, -5] }}>
+      <Canvas dpr={performanceMode ? [0.5, 1] : [0.75, 1.5]} gl={{ antialias: false, powerPreference: "high-performance" }} camera={{ fov: 70, near: 0.1, far: 120, position: [0, 3, -5] }}>
         {started ? <World key={run} s={s} onHud={onHud} cur={s.inv[s.slot] ?? "pickaxe"} performanceMode={performanceMode} /> : <Lobby yaw={lobbyYaw} />}
         {showFps && <FpsMonitor onUpdate={setFps} />}
       </Canvas>
