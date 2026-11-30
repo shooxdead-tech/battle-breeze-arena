@@ -13,3 +13,14 @@ describe("sim", () => {
     expect(s.status).toBe("won");
   });
 });
+import { build, WALL_COST } from "../game/sim";
+describe("build", () => {
+  it("costs wood and blocks bullets", () => {
+    const s = createState(5); s.bots.forEach((b) => (b.alive = false)); s.bots[0]!.alive = true;
+    s.player.x = 0; s.player.z = 0; s.player.yaw = 0; s.obstacles = [];
+    const w0 = s.wood; expect(build(s)).toBe(true); expect(s.wood).toBe(w0 - WALL_COST);
+    const b = s.bots[0]!; b.x = 0; b.z = 6; b.tx = 0; b.tz = 6; b.hp = 100;
+    for (let i = 0; i < 10; i++) step(s, 0.05, { mx: 0, mz: 0, ax: 0, az: 1, firing: true });
+    expect(b.hp).toBe(100);
+  });
+});

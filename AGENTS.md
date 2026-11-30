@@ -32,3 +32,4 @@ use the editor.
 ## Game
 - Game rules live in src/game/sim.ts (no React/three imports); src/game/Game.tsx only draws state and reads input. Why: physics/rules stay testable in src/test/sim.test.ts.
 - Characters and art are original and procedural; never copy Free Fire names, assets or catchphrases. Why: avoid trademark/copyright issues.
+- Performance: static scenery, bullets, walls and pickups use InstancedMesh; Lambert materials, no shadows, no antialias, capped dpr. Why: the game must run light on phones.

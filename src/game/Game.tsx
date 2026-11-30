@@ -1,103 +1,133 @@
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { Environment, Lightformer } from "@react-three/drei";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { createState, step, alive, type State, type Input } from "./sim";
+import { createState, step, alive, build, GRID, WALL_COST, type State, type Input } from "./sim";
 
-const input: Input & { keys: Set<string>; joy: { x: number; z: number }; touchFire: boolean; mouse: boolean } = {
-  mx: 0, mz: 0, ax: 0, az: 0, firing: false, keys: new Set(), joy: { x: 0, z: 0 }, touchFire: false, mouse: false,
+// Feel constants
+const CAM_DIST = 4.2;
+const CAM_HEIGHT = 2.1;
+const SHOULDER = 0.9;
+const MOUSE_SENS = 0.0025;
+const TOUCH_SENS = 0.006;
+const AIM_ASSIST = 0.12; // radians cone for mobile assist
+
+const input: Input & { keys: Set<string>; joy: { x: number; y: number }; yaw: number; pitch: number; touchFire: boolean; mouseFire: boolean; touch: boolean } = {
+  mx: 0, mz: 0, ax: 0, az: 1, firing: false, keys: new Set(), joy: { x: 0, y: 0 }, yaw: 0, pitch: 0.15, touchFire: false, mouseFire: false, touch: false,
 };
 
 function grassTexture() {
-  const c = document.createElement("canvas"); c.width = c.height = 256;
-  const g = c.getContext("2d")!; g.fillStyle = "#6f9a3c"; g.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 4000; i++) { g.fillStyle = `hsl(${80 + Math.random() * 25},${40 + Math.random() * 20}%,${28 + Math.random() * 18}%)`; g.fillRect(Math.random() * 256, Math.random() * 256, 2, 3); }
-  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(30, 30); t.colorSpace = THREE.SRGBColorSpace; return t;
+  const c = document.createElement("canvas"); c.width = c.height = 128;
+  const g = c.getContext("2d")!; g.fillStyle = "#6f9a3c"; g.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 1500; i++) { g.fillStyle = `hsl(${80 + Math.random() * 25},${40 + Math.random() * 20}%,${28 + Math.random() * 18}%)`; g.fillRect(Math.random() * 128, Math.random() * 128, 2, 2); }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(40, 40); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+
+const dummy = new THREE.Object3D();
+function useInstances(count: number, fill: (i: number, o: THREE.Object3D) => void, deps: unknown[]) {
+  const ref = useRef<THREE.InstancedMesh>(null);
+  useLayoutEffect(() => {
+    const m = ref.current; if (!m) return;
+    for (let i = 0; i < count; i++) { dummy.position.set(0, 0, 0); dummy.rotation.set(0, 0, 0); dummy.scale.set(1, 1, 1); fill(i, dummy); dummy.updateMatrix(); m.setMatrixAt(i, dummy.matrix); }
+    m.instanceMatrix.needsUpdate = true;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+  return ref;
 }
 
 function Soldier({ color, refCb }: { color: string; refCb: (g: THREE.Group | null) => void }) {
   return (
     <group ref={refCb}>
-      <mesh position={[0, 0.55, 0]} castShadow><capsuleGeometry args={[0.35, 0.5, 4, 10]} /><meshStandardMaterial color={color} roughness={0.7} /></mesh>
-      <mesh position={[0, 1.25, 0]} castShadow><sphereGeometry args={[0.25, 14, 10]} /><meshStandardMaterial color="#e0b28a" /></mesh>
-      <mesh position={[0, 1.4, 0]}><sphereGeometry args={[0.27, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2]} /><meshStandardMaterial color="#2b2b2b" /></mesh>
-      <mesh position={[0.25, 0.75, 0.45]} castShadow><boxGeometry args={[0.1, 0.12, 0.8]} /><meshStandardMaterial color="#222" metalness={0.6} roughness={0.4} /></mesh>
+      <mesh position={[0, 0.85, 0]}><capsuleGeometry args={[0.32, 0.8, 2, 6]} /><meshLambertMaterial color={color} /></mesh>
+      <mesh position={[0, 1.62, 0]}><sphereGeometry args={[0.24, 8, 6]} /><meshLambertMaterial color="#e0b28a" /></mesh>
+      <mesh position={[0.28, 1.1, 0.4]}><boxGeometry args={[0.1, 0.14, 0.85]} /><meshLambertMaterial color="#222" /></mesh>
     </group>
   );
 }
 
 function World({ s, onHud }: { s: State; onHud: () => void }) {
-  const { camera, pointer, raycaster } = useThree();
+  const { camera } = useThree();
   const player = useRef<THREE.Group | null>(null);
   const bots = useRef<(THREE.Group | null)[]>([]);
-  const bullets = useRef<(THREE.Mesh | null)[]>([]);
   const zone = useRef<THREE.Mesh>(null);
-  const pick = useRef<(THREE.Mesh | null)[]>([]);
   const tex = useMemo(grassTexture, []);
-  const plane = useMemo(() => new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), []);
-  const hit = useMemo(() => new THREE.Vector3(), []);
   const hudT = useRef(0);
   const ready = useRef(false);
+  const camTarget = useMemo(() => new THREE.Vector3(), []);
+  const look = useMemo(() => new THREE.Vector3(), []);
+
+  const trees = s.obstacles.filter((o) => o.kind === "tree");
+  const rocks = s.obstacles.filter((o) => o.kind === "rock");
+  const crates = s.obstacles.filter((o) => o.kind === "crate");
+  const trunk = useInstances(trees.length, (i, o) => { const t = trees[i]!; o.position.set(t.x, 1, t.z); }, [s]);
+  const leaf = useInstances(trees.length, (i, o) => { const t = trees[i]!; o.position.set(t.x, 3, t.z); o.scale.setScalar(t.r * 1.4); }, [s]);
+  const rock = useInstances(rocks.length, (i, o) => { const t = rocks[i]!; o.position.set(t.x, 0.6, t.z); o.scale.setScalar(t.r); o.rotation.y = i; }, [s]);
+  const crate = useInstances(crates.length, (i, o) => { const t = crates[i]!; o.position.set(t.x, 0.9, t.z); }, [s]);
+  const bullets = useRef<THREE.InstancedMesh>(null);
+  const walls = useRef<THREE.InstancedMesh>(null);
+  const picks = useRef<THREE.InstancedMesh>(null);
 
   useFrame((_, d) => {
     const dt = Math.min(d, 0.05);
     const k = input.keys;
-    let mx = (k.has("d") ? 1 : 0) - (k.has("a") ? 1 : 0) + input.joy.x;
-    let mz = (k.has("s") ? 1 : 0) - (k.has("w") ? 1 : 0) + input.joy.z;
-    input.mx = mx; input.mz = mz;
+    const fwd = (k.has("w") ? 1 : 0) - (k.has("s") ? 1 : 0) - input.joy.y;
+    const side = (k.has("d") ? 1 : 0) - (k.has("a") ? 1 : 0) + input.joy.x;
+    const y = input.yaw, fx = Math.sin(y), fz = Math.cos(y), rx = -fz, rz = fx;
+    input.mx = fx * fwd + rx * side; input.mz = fz * fwd + rz * side;
     const p = s.player;
-    input.ax = 0; input.az = 0;
-    if (input.mouse) {
-      raycaster.setFromCamera(pointer, camera);
-      if (raycaster.ray.intersectPlane(plane, hit)) { input.ax = hit.x - p.x; input.az = hit.z - p.z; }
-    } else {
-      let best = 26, t: { x: number; z: number } | null = null;
-      for (const b of s.bots) if (b.alive) { const dd = Math.hypot(b.x - p.x, b.z - p.z); if (dd < best) { best = dd; t = b; } }
-      if (t) { input.ax = t.x - p.x; input.az = t.z - p.z; }
+    let ax = fx, az = fz;
+    if (input.touch) {
+      let best = AIM_ASSIST;
+      for (const b of s.bots) {
+        if (!b.alive) continue;
+        const dx = b.x - p.x, dz = b.z - p.z, dist = Math.hypot(dx, dz); if (dist > 30) continue;
+        let da = Math.atan2(dx, dz) - y; da = Math.atan2(Math.sin(da), Math.cos(da));
+        if (Math.abs(da) < best) { best = Math.abs(da); ax = dx; az = dz; }
+      }
     }
-    input.firing = input.firing || input.touchFire;
+    input.ax = ax; input.az = az;
+    input.firing = input.touchFire || input.mouseFire;
     step(s, dt, input);
-    if (!input.mouse) input.firing = false;
-    mx = 0; mz = 0;
-    if (player.current) { player.current.position.set(p.x, 0, p.z); player.current.rotation.y = p.yaw; player.current.visible = p.alive; }
+    p.yaw = Math.atan2(ax, az);
+
+    if (player.current) { player.current.position.set(p.x, 0, p.z); player.current.rotation.y = y; player.current.visible = p.alive; }
     s.bots.forEach((b, i) => { const g = bots.current[i]; if (g) { g.position.set(b.x, 0, b.z); g.rotation.y = b.yaw; g.visible = b.alive; } });
-    s.bullets.forEach((b, i) => { const m = bullets.current[i]; if (m) { m.visible = b.active; m.position.set(b.x, 0.8, b.z); m.rotation.y = Math.atan2(b.vx, b.vz); } });
-    s.pickups.forEach((pk, i) => { const m = pick.current[i]; if (m) { m.visible = !pk.taken; m.rotation.y += dt * 2; } });
+    const bm = bullets.current;
+    if (bm) { s.bullets.forEach((b, i) => { dummy.position.set(b.x, 1.1, b.z); dummy.rotation.set(0, Math.atan2(b.vx, b.vz), 0); dummy.scale.setScalar(b.active ? 1 : 0); dummy.updateMatrix(); bm.setMatrixAt(i, dummy.matrix); }); bm.instanceMatrix.needsUpdate = true; }
+    const wm = walls.current;
+    if (wm) { s.walls.forEach((w, i) => { dummy.position.set(w.x, 1.6, w.z); dummy.rotation.set(0, w.alongX ? 0 : Math.PI / 2, 0); dummy.scale.setScalar(w.alive ? 1 : 0); dummy.updateMatrix(); wm.setMatrixAt(i, dummy.matrix); }); wm.instanceMatrix.needsUpdate = true; }
+    const pm = picks.current;
+    if (pm) { s.pickups.forEach((pk, i) => { dummy.position.set(pk.x, 0.5, pk.z); dummy.rotation.set(0, s.t * 2, 0); dummy.scale.setScalar(pk.taken ? 0 : 1); dummy.updateMatrix(); pm.setMatrixAt(i, dummy.matrix); }); pm.instanceMatrix.needsUpdate = true; }
     if (zone.current) { zone.current.position.set(s.zone.x, 0, s.zone.z); zone.current.scale.set(s.zone.r, 1, s.zone.r); }
-    camera.position.lerp(new THREE.Vector3(p.x, 22, p.z + 14), 1 - Math.exp(-6 * dt));
-    camera.lookAt(p.x, 0, p.z);
-    hudT.current += dt; if (hudT.current > 0.15) { hudT.current = 0; onHud(); }
+
+    // Over-the-shoulder camera
+    const cp = Math.cos(input.pitch);
+    camTarget.set(p.x - fx * CAM_DIST * cp + rx * SHOULDER, CAM_HEIGHT + Math.sin(input.pitch) * CAM_DIST, p.z - fz * CAM_DIST * cp + rz * SHOULDER);
+    camera.position.lerp(camTarget, 1 - Math.exp(-18 * dt));
+    look.set(p.x + fx * 10 + rx * SHOULDER, 1.4 - Math.sin(input.pitch) * 4, p.z + fz * 10 + rz * SHOULDER);
+    camera.lookAt(look);
+
+    hudT.current += dt; if (hudT.current > 0.2) { hudT.current = 0; onHud(); }
     if (!ready.current) { ready.current = true; document.getElementById("game-wrap")?.setAttribute("data-scene-ready", "1"); }
   });
 
   return (
     <>
-      <color attach="background" args={["#9fd3ec"]} />
-      <fog attach="fog" args={["#9fd3ec", 40, 90]} />
-      <hemisphereLight args={["#fff4dc", "#4a6b2a", 0.7]} />
-      <directionalLight position={[30, 50, 20]} intensity={2.2} color="#ffe6b8" castShadow shadow-mapSize={[2048, 2048]} shadow-camera-left={-80} shadow-camera-right={80} shadow-camera-top={80} shadow-camera-bottom={-80} />
-      <Environment><Lightformer intensity={2} position={[0, 5, 0]} scale={[10, 10, 1]} /><Lightformer intensity={1} color="#bde" position={[-5, 1, -1]} rotation-y={Math.PI / 2} scale={[20, 1, 1]} /></Environment>
-      <mesh rotation-x={-Math.PI / 2} receiveShadow><planeGeometry args={[150, 150]} /><meshStandardMaterial map={tex} roughness={1} /></mesh>
-      <mesh rotation-x={-Math.PI / 2} position-y={-0.05}><planeGeometry args={[600, 600]} /><meshStandardMaterial color="#e7d29a" /></mesh>
-      {s.obstacles.map((o, i) => o.kind === "tree" ? (
-        <group key={i} position={[o.x, 0, o.z]}>
-          <mesh position-y={1} castShadow><cylinderGeometry args={[0.2, 0.3, 2, 6]} /><meshStandardMaterial color="#6b4423" /></mesh>
-          <mesh position-y={3} castShadow><coneGeometry args={[o.r * 1.4, 3.2, 7]} /><meshStandardMaterial color="#2f6b2a" flatShading /></mesh>
-        </group>
-      ) : o.kind === "rock" ? (
-        <mesh key={i} position={[o.x, 0.6, o.z]} castShadow receiveShadow><dodecahedronGeometry args={[o.r, 0]} /><meshStandardMaterial color="#8a8a82" flatShading /></mesh>
-      ) : (
-        <mesh key={i} position={[o.x, 0.9, o.z]} castShadow receiveShadow><boxGeometry args={[1.8, 1.8, 1.8]} /><meshStandardMaterial color="#a8743d" roughness={0.9} /></mesh>
-      ))}
-      {s.pickups.map((pk, i) => (
-        <mesh key={i} ref={(m) => { pick.current[i] = m; }} position={[pk.x, 0.5, pk.z]}><boxGeometry args={[0.6, 0.6, 0.6]} /><meshStandardMaterial color="#fff" emissive="#e33" emissiveIntensity={0.4} /></mesh>
-      ))}
+      <color attach="background" args={["#a9d8ef"]} />
+      <fog attach="fog" args={["#a9d8ef", 25, 70]} />
+      <hemisphereLight args={["#fff4dc", "#4a6b2a", 1.1]} />
+      <directionalLight position={[30, 50, 20]} intensity={1.8} color="#ffe6b8" />
+      <mesh rotation-x={-Math.PI / 2}><planeGeometry args={[150, 150]} /><meshLambertMaterial map={tex} /></mesh>
+      <mesh rotation-x={-Math.PI / 2} position-y={-0.05}><planeGeometry args={[400, 400]} /><meshLambertMaterial color="#e7d29a" /></mesh>
+      <instancedMesh ref={trunk} args={[undefined, undefined, trees.length]}><cylinderGeometry args={[0.2, 0.3, 2, 5]} /><meshLambertMaterial color="#6b4423" /></instancedMesh>
+      <instancedMesh ref={leaf} args={[undefined, undefined, trees.length]}><coneGeometry args={[1, 3.2, 6]} /><meshLambertMaterial color="#2f6b2a" flatShading /></instancedMesh>
+      <instancedMesh ref={rock} args={[undefined, undefined, rocks.length]}><dodecahedronGeometry args={[1, 0]} /><meshLambertMaterial color="#8a8a82" flatShading /></instancedMesh>
+      <instancedMesh ref={crate} args={[undefined, undefined, crates.length]}><boxGeometry args={[1.8, 1.8, 1.8]} /><meshLambertMaterial color="#a8743d" /></instancedMesh>
+      <instancedMesh ref={picks} args={[undefined, undefined, s.pickups.length]}><boxGeometry args={[0.6, 0.6, 0.6]} /><meshLambertMaterial color="#fff" emissive="#e33" emissiveIntensity={0.4} /></instancedMesh>
+      <instancedMesh ref={walls} args={[undefined, undefined, s.walls.length]}><boxGeometry args={[GRID, 3.2, 0.25]} /><meshLambertMaterial color="#c08a4a" emissive="#3a2410" /></instancedMesh>
+      <instancedMesh ref={bullets} args={[undefined, undefined, s.bullets.length]} frustumCulled={false}><boxGeometry args={[0.06, 0.06, 0.8]} /><meshBasicMaterial color="#ffd54a" /></instancedMesh>
       <Soldier color="#f08a24" refCb={(g) => { player.current = g; }} />
       {s.bots.map((b, i) => <Soldier key={b.id} color={["#3b7bbf", "#7d3fa8", "#c23b3b", "#2f8f7a"][i % 4]!} refCb={(g) => { bots.current[i] = g; }} />)}
-      {s.bullets.map((_, i) => (
-        <mesh key={i} ref={(m) => { bullets.current[i] = m; }} visible={false}><boxGeometry args={[0.08, 0.08, 0.7]} /><meshBasicMaterial color="#ffd54a" /></mesh>
-      ))}
-      <mesh ref={zone}><cylinderGeometry args={[1, 1, 30, 64, 1, true]} /><meshBasicMaterial color="#3fa9ff" transparent opacity={0.25} side={THREE.DoubleSide} depthWrite={false} /></mesh>
+      <mesh ref={zone}><cylinderGeometry args={[1, 1, 40, 40, 1, true]} /><meshBasicMaterial color="#3fa9ff" transparent opacity={0.25} side={THREE.DoubleSide} depthWrite={false} fog={false} /></mesh>
     </>
   );
 }
@@ -107,17 +137,25 @@ function Joystick() {
   const origin = useRef<{ x: number; y: number; id: number } | null>(null);
   const move = (e: React.PointerEvent) => {
     const o = origin.current; if (!o || o.id !== e.pointerId) return;
-    let dx = e.clientX - o.x, dy = e.clientY - o.y; const l = Math.hypot(dx, dy), m = 50;
+    let dx = e.clientX - o.x, dy = e.clientY - o.y; const l = Math.hypot(dx, dy), m = 45;
     if (l > m) { dx = (dx / l) * m; dy = (dy / l) * m; }
-    setKnob({ x: dx, y: dy }); input.joy.x = dx / m; input.joy.z = dy / m;
+    setKnob({ x: dx, y: dy }); input.joy.x = dx / m; input.joy.y = dy / m;
   };
-  const end = () => { origin.current = null; setKnob({ x: 0, y: 0 }); input.joy.x = 0; input.joy.z = 0; };
+  const end = () => { origin.current = null; setKnob({ x: 0, y: 0 }); input.joy.x = 0; input.joy.y = 0; };
   return (
-    <div className="absolute bottom-8 left-6 h-32 w-32 touch-none rounded-full border-2 border-white/40 bg-black/20"
-      onPointerDown={(e) => { input.mouse = false; const r = e.currentTarget.getBoundingClientRect(); origin.current = { x: r.left + r.width / 2, y: r.top + r.height / 2, id: e.pointerId }; e.currentTarget.setPointerCapture(e.pointerId); move(e); }}
+    <div className="absolute bottom-5 left-5 h-28 w-28 touch-none rounded-full border-2 border-white/40 bg-black/20"
+      onPointerDown={(e) => { e.stopPropagation(); input.touch = true; const r = e.currentTarget.getBoundingClientRect(); origin.current = { x: r.left + r.width / 2, y: r.top + r.height / 2, id: e.pointerId }; e.currentTarget.setPointerCapture(e.pointerId); move(e); }}
       onPointerMove={move} onPointerUp={end} onPointerCancel={end}>
-      <div className="absolute left-1/2 top-1/2 h-14 w-14 rounded-full bg-white/70" style={{ transform: `translate(calc(-50% + ${knob.x}px), calc(-50% + ${knob.y}px))` }} />
+      <div className="absolute left-1/2 top-1/2 h-12 w-12 rounded-full bg-white/70" style={{ transform: `translate(calc(-50% + ${knob.x}px), calc(-50% + ${knob.y}px))` }} />
     </div>
+  );
+}
+
+function Btn({ label, className, onDown, onUp, children }: { label: string; className: string; onDown: () => void; onUp?: () => void; children: React.ReactNode }) {
+  return (
+    <button aria-label={label} className={`absolute touch-none rounded-full border-4 border-white/60 text-white active:scale-95 ${className}`}
+      onPointerDown={(e) => { e.stopPropagation(); if (e.pointerType !== "mouse") input.touch = true; onDown(); }}
+      onPointerUp={onUp} onPointerCancel={onUp}>{children}</button>
   );
 }
 
@@ -126,56 +164,83 @@ export default function Game() {
   const s = useMemo(() => createState(), [seed]);
   const [, tick] = useState(0);
   const [started, setStarted] = useState(false);
+  const look = useRef<{ id: number; x: number; y: number } | null>(null);
 
   useEffect(() => {
-    const down = (e: KeyboardEvent) => { input.keys.add(e.key.toLowerCase()); input.mouse = true; if (e.key.toLowerCase() === "r" && s.ammo < 30 && s.reload <= 0) s.reload = 1.6; };
+    const down = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase(); input.keys.add(key); input.touch = false;
+      if (key === "r" && s.ammo < 30 && s.reload <= 0) s.reload = 1.6;
+      if (key === "q" || key === "f") build(s);
+    };
     const up = (e: KeyboardEvent) => input.keys.delete(e.key.toLowerCase());
-    window.addEventListener("keydown", down); window.addEventListener("keyup", up);
-    return () => { window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); };
+    const mm = (e: MouseEvent) => { if (document.pointerLockElement) { input.yaw -= e.movementX * MOUSE_SENS; input.pitch = Math.max(-0.3, Math.min(0.9, input.pitch + e.movementY * MOUSE_SENS)); } };
+    window.addEventListener("keydown", down); window.addEventListener("keyup", up); window.addEventListener("mousemove", mm);
+    return () => { window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); window.removeEventListener("mousemove", mm); };
   }, [s]);
+
+  useEffect(() => { if (s.status !== "playing" && document.pointerLockElement) document.exitPointerLock(); });
 
   const p = s.player;
   const left = alive(s).length;
+  const playing = started && s.status === "playing";
   return (
-    <div id="game-wrap" className="relative h-dvh w-full select-none overflow-hidden bg-sky-300 font-sans">
-      <Canvas shadows dpr={[1, 1.75]} camera={{ fov: 50, position: [0, 22, 14] }}
-        onPointerDown={(e) => { if (e.pointerType === "mouse") { input.mouse = true; input.firing = true; } }}
-        onPointerUp={(e) => { if (e.pointerType === "mouse") input.firing = false; }}>
+    <div id="game-wrap" className="relative h-dvh w-full select-none overflow-hidden bg-sky-300 font-sans"
+      onPointerDown={(e) => {
+        if (!playing) return;
+        if (e.pointerType === "mouse") { input.touch = false; if (!document.pointerLockElement) e.currentTarget.requestPointerLock?.(); else input.mouseFire = true; return; }
+        input.touch = true; look.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      }}
+      onPointerMove={(e) => {
+        const l = look.current; if (!l || l.id !== e.pointerId) return;
+        input.yaw -= (e.clientX - l.x) * TOUCH_SENS; input.pitch = Math.max(-0.3, Math.min(0.9, input.pitch + (e.clientY - l.y) * TOUCH_SENS));
+        l.x = e.clientX; l.y = e.clientY;
+      }}
+      onPointerUp={(e) => { if (e.pointerType === "mouse") input.mouseFire = false; if (look.current?.id === e.pointerId) look.current = null; }}
+      onPointerCancel={() => { look.current = null; }}>
+      <Canvas dpr={[0.75, 1.25]} gl={{ antialias: false, powerPreference: "high-performance" }} camera={{ fov: 70, near: 0.1, far: 120, position: [0, 3, -5] }}>
         {started && <World key={seed} s={s} onHud={() => tick((n) => n + 1)} />}
       </Canvas>
 
-      {started && s.status === "playing" && (
+      {playing && (
         <>
-          <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between p-3 text-white">
-            <div className="rounded-lg bg-black/45 px-3 py-2 text-sm font-bold">👥 {left} vivos · 💀 {s.kills}</div>
-            <div className="space-y-1 text-right text-xs">{s.feed.map((f, i) => <div key={i} className="rounded bg-black/40 px-2 py-1">{f.text}</div>)}</div>
+          <div className="pointer-events-none absolute left-1/2 top-1/2 h-6 w-6 -translate-x-1/2 -translate-y-1/2">
+            <div className="absolute left-1/2 top-0 h-full w-0.5 -translate-x-1/2 bg-white/90" /><div className="absolute left-0 top-1/2 h-0.5 w-full -translate-y-1/2 bg-white/90" />
           </div>
-          <div className="pointer-events-none absolute bottom-3 left-1/2 w-64 -translate-x-1/2 text-center text-white">
+          <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between p-2 text-white">
+            <div className="rounded-lg bg-black/45 px-3 py-1.5 text-sm font-bold">👥 {left} · 💀 {s.kills} · 🪵 {s.wood}</div>
+            <div className="space-y-1 text-right text-xs">{s.feed.slice(0, 3).map((f, i) => <div key={i} className="rounded bg-black/40 px-2 py-0.5">{f.text}</div>)}</div>
+          </div>
+          <div className="pointer-events-none absolute bottom-3 left-1/2 w-56 -translate-x-1/2 text-center text-white">
             <div className="mb-1 text-xs font-bold drop-shadow">{s.reload > 0 ? "Recarregando..." : `Munição ${s.ammo}/30`}</div>
-            <div className="h-3 overflow-hidden rounded-full bg-black/50"><div className="h-full bg-lime-400 transition-all" style={{ width: `${Math.max(0, p.hp)}%` }} /></div>
-            {Math.hypot(p.x - s.zone.x, p.z - s.zone.z) > s.zone.r && <div className="mt-1 text-xs font-bold text-red-300">Fora da zona! Corra para o círculo azul</div>}
+            <div className="h-2.5 overflow-hidden rounded-full bg-black/50"><div className="h-full bg-lime-400" style={{ width: `${Math.max(0, p.hp)}%` }} /></div>
+            {Math.hypot(p.x - s.zone.x, p.z - s.zone.z) > s.zone.r && <div className="mt-1 text-xs font-bold text-red-300">Fora da zona!</div>}
           </div>
           <Joystick />
-          <button aria-label="Atirar" className="absolute bottom-10 right-6 h-24 w-24 touch-none rounded-full border-4 border-white/60 bg-orange-500/80 text-3xl text-white active:scale-95"
-            onPointerDown={(e) => { if (e.pointerType !== "mouse") { e.stopPropagation(); input.mouse = false; input.touchFire = true; } }}
-            onPointerUp={() => { input.touchFire = false; }} onPointerCancel={() => { input.touchFire = false; }}>🔫</button>
+          <Btn label="Atirar" className="bottom-6 right-5 h-20 w-20 bg-orange-500/80 text-2xl" onDown={() => { input.touchFire = true; }} onUp={() => { input.touchFire = false; }}>🔫</Btn>
+          <Btn label="Construir parede" className={`bottom-28 right-24 h-14 w-14 text-xl ${s.wood >= WALL_COST ? "bg-amber-700/80" : "bg-neutral-600/70"}`} onDown={() => { build(s); tick((n) => n + 1); }}>🧱</Btn>
+          <Btn label="Recarregar" className="bottom-6 right-28 h-12 w-12 bg-black/50 text-sm" onDown={() => { if (s.ammo < 30 && s.reload <= 0) s.reload = 1.6; }}>R</Btn>
         </>
       )}
 
       {(!started || s.status !== "playing") && (
-        <div className="absolute inset-0 flex items-center justify-center bg-black/50 p-6">
-          <div className="w-full max-w-sm rounded-2xl bg-white/95 p-6 text-center shadow-2xl">
-            <h1 className="text-4xl font-black tracking-tight text-orange-600">ILHA BRASA</h1>
-            {!started ? <p className="mt-2 text-sm text-neutral-700">12 sobreviventes, 1 ilha. A zona azul fecha — seja o último de pé.</p>
-              : s.status === "won" ? <p className="mt-3 text-2xl font-black text-green-600">🏆 Último de pé! Você venceu!</p>
-              : <p className="mt-3 text-xl font-bold text-red-600">Eliminado! Colocação #{s.place}</p>}
-            {started && <p className="mt-1 text-sm text-neutral-600">Abates: {s.kills}</p>}
-            <button className="mt-5 w-full rounded-xl bg-orange-500 py-3 text-lg font-bold text-white hover:bg-orange-600"
+        <div className="absolute inset-0 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-sm rounded-2xl bg-white/95 p-5 text-center shadow-2xl">
+            <h1 className="text-3xl font-black tracking-tight text-orange-600">ILHA BRASA</h1>
+            {!started ? <p className="mt-1 text-sm text-neutral-700">12 sobreviventes. Atire, construa paredes e seja o último de pé.</p>
+              : s.status === "won" ? <p className="mt-2 text-xl font-black text-green-600">🏆 Último de pé! Você venceu!</p>
+              : <p className="mt-2 text-lg font-bold text-red-600">Eliminado! Colocação #{s.place}</p>}
+            {started && <p className="text-sm text-neutral-600">Abates: {s.kills}</p>}
+            <button className="mt-4 w-full rounded-xl bg-orange-500 py-2.5 text-lg font-bold text-white hover:bg-orange-600"
               onClick={() => { if (started) setSeed((n) => n + 1); setStarted(true); }}>{started ? "Jogar de novo" : "Jogar"}</button>
-            <p className="mt-4 text-xs text-neutral-500">PC: WASD move · mouse mira · clique atira · R recarrega<br />Celular: joystick à esquerda · botão laranja atira com mira automática<br />Caixas brancas curam.</p>
+            <p className="mt-3 text-[11px] leading-snug text-neutral-500">Celular: joystick anda · arraste a tela para mirar · 🔫 atira · 🧱 constrói<br />PC: clique para travar o mouse · WASD · clique atira · Q constrói · R recarrega<br />Atire em árvores e caixas para ganhar madeira 🪵</p>
           </div>
         </div>
       )}
+
+      <div className="absolute inset-0 z-50 hidden flex-col items-center justify-center gap-3 bg-neutral-900 text-white pointer-coarse:portrait:flex">
+        <div className="text-5xl">📱↻</div>
+        <p className="px-8 text-center font-bold">Gire o celular para jogar deitado</p>
+      </div>
     </div>
   );
 }
