@@ -1,6 +1,7 @@
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
+import { useAccount } from "./Account";
 import {
   createState, step, alive, build, nearChest, openChest, selectSlot, startReload,
   GRID, LEVEL_H, BUILD_COST, WEAPONS, DIRS, type State, type Input, type Mode, type WeaponId, type PieceKind,
@@ -80,7 +81,7 @@ function Soldier({ color, weapon, refCb }: { color: string; weapon: WeaponId; re
   );
 }
 
-function Lobby({ yaw }: { yaw: React.MutableRefObject<number> }) {
+function Lobby({ yaw, skinColor }: { yaw: React.MutableRefObject<number>; skinColor: string }) {
   const g = useRef<THREE.Group>(null);
   const { camera } = useThree();
   useEffect(() => { camera.position.set(0, 1.6, 4.6); camera.lookAt(0, 1.1, 0); }, [camera]);
@@ -96,7 +97,7 @@ function Lobby({ yaw }: { yaw: React.MutableRefObject<number> }) {
       <directionalLight position={[3, 5, 4]} intensity={1.6} />
       <mesh position={[0, -0.1, 0]}><cylinderGeometry args={[1.3, 1.4, 0.2, 32]} /><meshLambertMaterial color="#60a5fa" emissive="#1e40af" emissiveIntensity={0.4} /></mesh>
       <mesh position={[0, -0.21, 0]} rotation-x={-Math.PI / 2}><ringGeometry args={[1.5, 1.7, 48]} /><meshBasicMaterial color="#93c5fd" /></mesh>
-      <group ref={g}><Soldier color="#f08a24" weapon="pickaxe" /></group>
+      <group ref={g}><Soldier color={skinColor} weapon="pickaxe" /></group>
     </>
   );
 }
@@ -121,7 +122,7 @@ function SupplyPlane() {
   );
 }
 
-const World = memo(function World({ s, onHud, cur, performanceMode }: { s: State; onHud: () => void; cur: WeaponId; performanceMode: boolean }) {
+const World = memo(function World({ s, onHud, cur, performanceMode, skinColor }: { s: State; onHud: () => void; cur: WeaponId; performanceMode: boolean; skinColor: string }) {
   const { camera } = useThree();
   const player = useRef<THREE.Group | null>(null);
   const bots = useRef<(THREE.Group | null)[]>([]);
@@ -241,7 +242,7 @@ const World = memo(function World({ s, onHud, cur, performanceMode }: { s: State
       <instancedMesh ref={ramps} args={[undefined, undefined, n]} frustumCulled={false}><boxGeometry args={[GRID, 0.2, RAMP_LEN]} /><meshLambertMaterial color="#fff" /></instancedMesh>
       <instancedMesh ref={bullets} args={[undefined, undefined, s.bullets.length]} frustumCulled={false}><boxGeometry args={[0.06, 0.06, 0.8]} /><meshBasicMaterial color="#ffd54a" /></instancedMesh>
       <group ref={(g) => { player.current = g; }}>
-        <group ref={weaponGroup} position={[0, 0, 0]}><Soldier color="#f08a24" weapon={cur} /></group>
+        <group ref={weaponGroup} position={[0, 0, 0]}><Soldier color={skinColor} weapon={cur} /></group>
       </group>
       {s.bots.map((b, i) => <Soldier key={b.id} weapon="rifle" color={["#3b7bbf", "#7d3fa8", "#c23b3b", "#2f8f7a"][i % 4]!} refCb={(g) => { bots.current[i] = g; }} />)}
       <mesh ref={zone}><cylinderGeometry args={[1, 1, 40, 40, 1, true]} /><meshBasicMaterial color="#3fa9ff" transparent opacity={0.25} side={THREE.DoubleSide} depthWrite={false} fog={false} /></mesh>
@@ -384,6 +385,9 @@ function LayoutEditor({ initial, onClose }: { initial: Layout; onClose: (l: Layo
 }
 
 export default function Game() {
+  const { profile } = useAccount();
+  const skinColors: Record<string, string> = { peixoto: "#2496d2", gatito: "#e99b36", goldem: "#f5c542", rick: "#36c9a5", esqueleto: "#d7dce5" };
+  const skinColor = skinColors[profile?.equippedSkin ?? ""] ?? "#f08a24";
   const [mode, setMode] = useState<Mode>("normal");
   const [run, setRun] = useState(0);
   const [started, setStarted] = useState(false);
@@ -460,7 +464,7 @@ export default function Game() {
       onPointerUp={(e) => { lobbyDrag.current = null; if (e.pointerType === "mouse") input.mouseFire = false; if (look.current?.id === e.pointerId) look.current = null; if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId); }}
       onPointerCancel={(e) => { look.current = null; lobbyDrag.current = null; if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId); }}>
       <Canvas dpr={performanceMode ? [0.5, 1] : [0.75, 1.5]} gl={{ antialias: false, powerPreference: "high-performance" }} camera={{ fov: 70, near: 0.1, far: 120, position: [0, 3, -5] }}>
-        {started ? <World key={run} s={s} onHud={onHud} cur={s.inv[s.slot] ?? "pickaxe"} performanceMode={performanceMode} /> : <Lobby yaw={lobbyYaw} />}
+        {started ? <World key={run} s={s} onHud={onHud} cur={s.inv[s.slot] ?? "pickaxe"} performanceMode={performanceMode} skinColor={skinColor} /> : <Lobby yaw={lobbyYaw} skinColor={skinColor} />}
         {showFps && <FpsMonitor onUpdate={setFps} />}
       </Canvas>
       {showFps && started && <div className="pointer-events-none absolute right-3 top-16 z-30 rounded-md bg-black/70 px-2 py-1 font-mono text-xs font-bold text-lime-300">FPS: {fps}</div>}
