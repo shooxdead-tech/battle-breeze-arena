@@ -101,6 +101,26 @@ function Lobby({ yaw }: { yaw: React.MutableRefObject<number> }) {
   );
 }
 
+function SupplyPlane() {
+  const plane = useRef<THREE.Group>(null);
+  useFrame(({ clock }) => {
+    if (!plane.current) return;
+    const t = clock.elapsedTime * 0.075;
+    plane.current.position.set(Math.sin(t) * 105, 34, Math.cos(t) * 105);
+    plane.current.rotation.y = Math.atan2(Math.cos(t), -Math.sin(t));
+  });
+  return (
+    <group ref={plane}>
+      <mesh rotation={[0, 0, Math.PI / 2]}><cylinderGeometry args={[0.65, 0.8, 7, 8]} /><meshLambertMaterial color="#e5e7eb" /></mesh>
+      <mesh position={[0, 0, 0]}><boxGeometry args={[1.1, 0.16, 17]} /><meshLambertMaterial color="#cbd5e1" /></mesh>
+      <mesh position={[0, 0.15, -5.7]}><boxGeometry args={[0.65, 0.12, 4]} /><meshLambertMaterial color="#94a3b8" /></mesh>
+      <mesh position={[0, 0.7, -3.1]}><boxGeometry args={[0.55, 1.4, 0.7]} /><meshLambertMaterial color="#64748b" /></mesh>
+      <mesh position={[0, 0.2, 7.5]}><boxGeometry args={[0.6, 0.12, 2.5]} /><meshLambertMaterial color="#94a3b8" /></mesh>
+      <mesh position={[0, 0.75, 0]}><boxGeometry args={[0.42, 0.45, 1.5]} /><meshBasicMaterial color="#7dd3fc" /></mesh>
+    </group>
+  );
+}
+
 const World = memo(function World({ s, onHud, cur, performanceMode }: { s: State; onHud: () => void; cur: WeaponId; performanceMode: boolean }) {
   const { camera } = useThree();
   const player = useRef<THREE.Group | null>(null);
@@ -203,11 +223,12 @@ const World = memo(function World({ s, onHud, cur, performanceMode }: { s: State
   return (
     <>
       <color attach="background" args={["#a9d8ef"]} />
-      <fog attach="fog" args={["#a9d8ef", 25, 70]} />
+      <fog attach="fog" args={["#a9d8ef", 45, s.mode === "normal" ? 210 : 70]} />
       <hemisphereLight args={["#fff4dc", "#4a6b2a", 1.1]} />
       <directionalLight position={[30, 50, 20]} intensity={1.8} color="#ffe6b8" />
-      <mesh rotation-x={-Math.PI / 2}><planeGeometry args={[150, 150]} /><meshLambertMaterial map={tex} /></mesh>
-      <mesh rotation-x={-Math.PI / 2} position-y={-0.05}><planeGeometry args={[400, 400]} /><meshLambertMaterial color={s.mode === "normal" ? "#e7d29a" : "#5d97cf"} /></mesh>
+      <mesh rotation-x={-Math.PI / 2}><planeGeometry args={s.mode === "normal" ? [260, 260] : [150, 150]} /><meshLambertMaterial map={tex} /></mesh>
+      <mesh rotation-x={-Math.PI / 2} position-y={-0.05}><planeGeometry args={[600, 600]} /><meshLambertMaterial color={s.mode === "normal" ? "#e7d29a" : "#5d97cf"} /></mesh>
+      {s.mode === "normal" && <SupplyPlane />}
       {trees.length > 0 && <instancedMesh ref={trunk} args={[undefined, undefined, trees.length]}><cylinderGeometry args={[0.2, 0.3, 2, 5]} /><meshLambertMaterial color="#6b4423" /></instancedMesh>}
       {trees.length > 0 && <instancedMesh ref={leaf} args={[undefined, undefined, trees.length]}><coneGeometry args={[1, 3.2, 6]} /><meshLambertMaterial color="#2f6b2a" flatShading /></instancedMesh>}
       {rocks.length > 0 && <instancedMesh ref={rock} args={[undefined, undefined, rocks.length]}><dodecahedronGeometry args={[1, 0]} /><meshLambertMaterial color="#8a8a82" flatShading /></instancedMesh>}
