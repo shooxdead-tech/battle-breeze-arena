@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import Game from "../game/Game";
+import { AccountProvider } from "../game/Account";
 
 function FullscreenGame() {
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -27,7 +28,7 @@ function FullscreenGame() {
       id="game-fullscreen-root"
       className="fixed inset-0 z-[9999] h-[100dvh] w-screen overflow-hidden bg-black"
     >
-      <Game />
+      <AccountProvider><Game /></AccountProvider>
       <button
         type="button"
         onPointerDown={(event) => event.stopPropagation()}
