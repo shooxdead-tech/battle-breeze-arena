@@ -1,4 +1,5 @@
-create extension if not exists pgcrypto;
+create schema if not exists extensions;
+create extension if not exists pgcrypto with schema extensions;
 
 create table if not exists public.bba_players (
   id uuid primary key default gen_random_uuid(),
@@ -23,7 +24,7 @@ alter table public.bba_players enable row level security;
 alter table public.bba_sessions enable row level security;
 revoke all on public.bba_players, public.bba_sessions from anon, authenticated;
 create or replace function public.bba_profile(p_id uuid)
-returns jsonb language sql security definer set search_path = public
+returns jsonb language sql security definer set search_path = public, extensions
 as $$
   select jsonb_build_object(
     'id', id, 'username', username, 'gbuks', gbuks,
@@ -33,7 +34,7 @@ as $$
 $$;
 
 create or replace function public.register_bba_player(p_username text, p_password text)
-returns jsonb language plpgsql security definer set search_path = public
+returns jsonb language plpgsql security definer set search_path = public, extensions
 as $$
 declare v_id uuid; v_token text;
 begin
@@ -57,7 +58,7 @@ end;
 $$;
 
 create or replace function public.login_bba_player(p_username text, p_password text)
-returns jsonb language plpgsql security definer set search_path = public
+returns jsonb language plpgsql security definer set search_path = public, extensions
 as $$
 declare v_player public.bba_players%rowtype; v_token text;
 begin
@@ -73,7 +74,7 @@ end;
 $$;
 
 create or replace function public.bba_buy_skin(p_token text, p_skin text)
-returns jsonb language plpgsql security definer set search_path = public
+returns jsonb language plpgsql security definer set search_path = public, extensions
 as $$
 declare v_player public.bba_players%rowtype;
 begin
@@ -92,7 +93,7 @@ end;
 $$;
 
 create or replace function public.bba_equip_skin(p_token text, p_skin text)
-returns jsonb language plpgsql security definer set search_path = public
+returns jsonb language plpgsql security definer set search_path = public, extensions
 as $$
 declare v_id uuid;
 begin
@@ -107,7 +108,7 @@ end;
 $$;
 
 create or replace function public.bba_save_settings(p_token text, p_settings jsonb)
-returns jsonb language plpgsql security definer set search_path = public
+returns jsonb language plpgsql security definer set search_path = public, extensions
 as $$
 declare v_id uuid;
 begin
