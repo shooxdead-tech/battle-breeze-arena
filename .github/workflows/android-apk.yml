@@ -38,6 +38,9 @@ jobs:
       - name: Generate Android project
         run: bunx cap add android
 
+      - name: Prepare web assets directory
+        run: mkdir -p dist
+
       - name: Sync Android project
         run: bunx cap sync android
 
