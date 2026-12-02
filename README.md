@@ -1,26 +1,26 @@
 # Battle Breeze Arena
 
-Um jogo tipo ff
+Um jogo tipo ff.
 
-This project was built with [Lovable](https://lovable.dev).
+## Baixar para Android
+
+**[Baixar APK do Battle Breeze Arena](https://github.com/shooxdead-tech/battle-breeze-arena/releases/latest/download/app-debug.apk)**
+
+O APK é gerado automaticamente pelo GitHub Actions. O jogo é carregado pela internet, então é necessário estar conectado.
 
 **Live app**: https://battle-breeze-arena.lovable.app
 
-## Build with Lovable
+## Projeto
 
-Continue developing this project in the [Lovable editor](https://lovable.dev/projects/68cfa464-011e-4a48-9976-4b0f19684ddc).
+Este projeto foi criado com [Lovable](https://lovable.dev). As alterações enviadas para a branch `main` são sincronizadas com o projeto.
 
-- **Ship faster**: describe what you want to build and Lovable handles the code.
-- **Stay in sync**: every change made in Lovable is committed straight to this repository.
-- **Full ownership**: this code is yours. Push to `main` on GitHub and your changes sync back into Lovable, ready for your next prompt.
+## Desenvolvimento
 
-## Development
-
-Prefer working locally? You need Node.js and npm — [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating).
+Requer Bun e Java para compilar o aplicativo Android.
 
 ```sh
-git clone <this-repository-url>
-cd <repository-name>
-npm i
-npm run dev
+git clone https://github.com/shooxdead-tech/battle-breeze-arena.git
+cd battle-breeze-arena
+bun install
+bun run dev
 ```
