@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build and publish Android APK
 
 on:
   workflow_dispatch:
@@ -6,10 +6,12 @@ on:
     branches: [main]
     paths:
       - "capacitor.config.ts"
+      - "package.json"
+      - "bun.lock"
       - ".github/workflows/android-apk.yml"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-apk:
@@ -44,15 +46,22 @@ jobs:
       - name: Sync Android project
         run: bunx cap sync android
 
-      - name: Build debug APK
+      - name: Build installable APK
         working-directory: android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+      - name: Publish APK on GitHub Releases
+        uses: softprops/action-gh-release@v2
         with:
-          name: battle-breeze-arena-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
+          tag_name: apk-latest
+          name: Battle Breeze Arena - APK
+          body: |
+            APK instalável do Battle Breeze Arena.
+
+            O aplicativo carrega a versão online do jogo e precisa de conexão com a internet.
+            Para instalar, baixe o arquivo APK e permita a instalação pelo Android quando solicitado.
+          files: android/app/build/outputs/apk/debug/app-debug.apk
+          overwrite_files: true
+          make_latest: true
