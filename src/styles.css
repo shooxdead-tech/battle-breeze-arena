@@ -30,6 +30,12 @@
  */
 
 @theme inline {
+  --color-game-panel: oklch(0.28 0.08 255);
+  --color-game-overlay: oklch(0.15 0.03 255 / 90%);
+  --color-game-ink: oklch(0.98 0.01 250);
+  --color-game-muted: oklch(0.8 0.04 250);
+  --color-game-line: oklch(0.8 0.04 250 / 30%);
+  --color-game-warning: oklch(0.86 0.15 85);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);

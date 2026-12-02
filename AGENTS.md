@@ -33,3 +33,6 @@ use the editor.
 - Game rules live in src/game/sim.ts (no React/three imports); src/game/Game.tsx only draws state and reads input. Why: physics/rules stay testable in src/test/sim.test.ts.
 - Characters and art are original and procedural; never copy Free Fire names, assets or catchphrases. Why: avoid trademark/copyright issues.
 - Performance: static scenery, bullets, walls and pickups use InstancedMesh; Lambert materials, no shadows, no antialias, capped dpr. Why: the game must run light on phones.
+- Online play uses a single Supabase Broadcast/Presence channel per room, capped at four casual players and eight updates per second; no credentials or persistent economy data travel over it. Why: bound costs and avoid implying competitive anti-cheat.
+- Network validation and seeded match creation live in online.ts; useOnlineRoom owns channel lifecycle and shared events. Why: keep multiplayer rules testable without rendering.
+- Dev-only window.__game exposes state, online status and sim(seconds); game-wrap carries data-scene-ready after drawing. Why: verify real state and motion despite slow sandbox rendering.

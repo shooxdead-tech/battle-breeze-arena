@@ -47,7 +47,7 @@ export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
       { title: "Ilha Brasa — Battle Royale" },
-      { name: "description", content: "Battle royale 3D no navegador: 12 sobreviventes, uma ilha e uma zona que fecha." },
+      { name: "description", content: "Battle royale 3D com construção, modos contra bots e salas online casuais para jogar com amigos." },
       { property: "og:title", content: "Ilha Brasa — Battle Royale" },
       { property: "og:description", content: "Battle royale 3D no navegador: seja o último de pé." },
       { property: "og:type", content: "website" },

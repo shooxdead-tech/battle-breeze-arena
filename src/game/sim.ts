@@ -30,7 +30,7 @@ const LOOT: WeaponId[] = ["rifle", "shotgun", "sniper"];
 
 export type PieceKind = "wall" | "floor" | "ramp";
 export type Piece = { kind: PieceKind; x: number; z: number; level: number; dir: number; hp: number; alive: boolean; map: boolean };
-export type Unit = { id: number; x: number; y: number; z: number; vy: number; hp: number; alive: boolean; yaw: number; cd: number; tx: number; tz: number; name: string };
+export type Unit = { id: number; x: number; y: number; z: number; vy: number; hp: number; alive: boolean; yaw: number; cd: number; tx: number; tz: number; name: string; remote?: boolean };
 export type Bullet = { x: number; y: number; z: number; vx: number; vy: number; vz: number; life: number; owner: number; dmg: number; active: boolean };
 export type Obstacle = { x: number; z: number; r: number; kind: "rock" | "tree" | "crate" };
 export type Pickup = { x: number; z: number; taken: boolean };
@@ -328,7 +328,7 @@ export function step(s: State, dt: number, inp: Input) {
 
   const all = alive(s);
   for (const b of s.bots) {
-    if (!b.alive) continue;
+    if (!b.alive || b.remote) continue;
     let target: Unit | null = null, best = BOT_RANGE;
     for (const o of all) { if (o === b || !o.alive) continue; const d = Math.hypot(o.x - b.x, o.z - b.z); if (d < best) { best = d; target = o; } }
     if (Math.hypot(b.tx - b.x, b.tz - b.z) < 2 || Math.hypot(b.tx - z.x, b.tz - z.z) > Math.min(z.r, 60) * 0.8) {
@@ -366,5 +366,5 @@ export function step(s: State, dt: number, inp: Input) {
       }
     }
   }
-  if (z.on) for (const u of alive(s)) if (Math.hypot(u.x - z.x, u.z - z.z) > z.r) { u.hp -= ZONE_DPS * dt; if (u.hp <= 0) kill(s, u, "A zona"); }
+  if (z.on) for (const u of alive(s)) if (!u.remote && Math.hypot(u.x - z.x, u.z - z.z) > z.r) { u.hp -= ZONE_DPS * dt; if (u.hp <= 0) kill(s, u, "A zona"); }
 }

@@ -2,6 +2,10 @@ import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { useAccount } from "./Account";
+import { Button } from "@/components/ui/button";
+import { OnlinePanel } from "./OnlinePanel";
+import { createOnlineState, movement, type Match } from "./online";
+import { useOnlineRoom, type OnlineRoom } from "./useOnlineRoom";
 import {
   createState, step, alive, build, nearChest, openChest, selectSlot, startReload,
   GRID, LEVEL_H, BUILD_COST, WEAPONS, DIRS, type State, type Input, type Mode, type WeaponId, type PieceKind,
@@ -27,10 +31,16 @@ const input: Input & { keys: Set<string>; joy: { x: number; y: number }; yaw: nu
   mx: 0, mz: 0, ax: 0, ay: 0, az: 1, firing: false, jump: false, keys: new Set(), joy: { x: 0, y: 0 }, yaw: 0, pitch: 0.15, touchFire: false, mouseFire: false, touch: false, jumpBtn: false,
 };
 
+function resetInput() {
+  input.keys.clear(); input.joy.x = 0; input.joy.y = 0;
+  input.touchFire = false; input.mouseFire = false; input.jumpBtn = false; input.firing = false;
+}
+
 function grassTexture(flat: boolean, pixelated = false) {
   const c = document.createElement("canvas");
   c.width = c.height = pixelated ? 1 : 128;
-  const g = c.getContext("2d")!;
+  const g = c.getContext("2d");
+  if (!g) return new THREE.CanvasTexture(c);
   if (pixelated) {
     g.fillStyle = flat ? "#7fb5e6" : "#6f9a3c";
     g.fillRect(0, 0, 1, 1);
@@ -88,6 +98,7 @@ function Lobby({ yaw, skinColor }: { yaw: React.MutableRefObject<number>; skinCo
   useFrame(({ clock }) => {
     if (!g.current) return;
     g.current.rotation.y += (yaw.current - g.current.rotation.y) * 0.2;
+    document.getElementById("game-wrap")?.setAttribute("data-scene-ready", "1");
     g.current.position.y = Math.sin(clock.elapsedTime * 2) * 0.03;
   });
   return (
@@ -122,12 +133,13 @@ function SupplyPlane() {
   );
 }
 
-const World = memo(function World({ s, onHud, cur, performanceMode, skinColor }: { s: State; onHud: () => void; cur: WeaponId; performanceMode: boolean; skinColor: string }) {
+const World = memo(function World({ s, onHud, cur, performanceMode, skinColor, net, paused }: { s: State; onHud: () => void; cur: WeaponId; performanceMode: boolean; skinColor: string; net: React.MutableRefObject<OnlineRoom | null>; paused: boolean }) {
   const { camera } = useThree();
   const player = useRef<THREE.Group | null>(null);
   const bots = useRef<(THREE.Group | null)[]>([]);
   const zone = useRef<THREE.Mesh>(null);
   const tex = useMemo(() => grassTexture(s.mode !== "normal", performanceMode), [s.mode, performanceMode]);
+  useEffect(() => () => tex.dispose(), [tex]);
   const hudT = useRef(0);
   const ready = useRef(false);
   const camTarget = useMemo(() => new THREE.Vector3(), []);
@@ -157,7 +169,7 @@ const World = memo(function World({ s, onHud, cur, performanceMode, skinColor }:
     const fwd = (k.has("w") ? 1 : 0) - (k.has("s") ? 1 : 0) - input.joy.y;
     const side = (k.has("d") ? 1 : 0) - (k.has("a") ? 1 : 0) + input.joy.x;
     const y = input.yaw, fx = Math.sin(y), fz = Math.cos(y), rx = -fz, rz = fx;
-    input.mx = fx * fwd + rx * side; input.mz = fz * fwd + rz * side;
+    Object.assign(input, movement(y, fwd, side));
     const p = s.player;
     const cp = Math.cos(input.pitch);
     look.set(p.x + fx * 8 + rx * SHOULDER, p.y + 1.45 - Math.sin(input.pitch) * 3, p.z + fz * 8 + rz * SHOULDER);
@@ -174,11 +186,13 @@ const World = memo(function World({ s, onHud, cur, performanceMode, skinColor }:
     input.ax = ax; input.ay = ay; input.az = az;
     input.firing = input.touchFire || input.mouseFire;
     input.jump = k.has(" ") || input.jumpBtn;
-    step(s, dt, input);
+    if (net.current) net.current.beforeStep(s);
+    if (!paused || net.current) step(s, dt, paused ? { ...input, mx: 0, mz: 0, firing: false, jump: false } : input);
+    if (net.current) net.current.afterStep(s);
 
     if (player.current) { player.current.position.set(p.x, p.y, p.z); player.current.rotation.y = y; player.current.visible = p.alive; }
     if (weaponGroup.current) weaponGroup.current.rotation.x = s.swing > 0 ? Math.sin((s.swing / 0.25) * Math.PI) * 1.2 : 0;
-    s.bots.forEach((b, i) => { const g = bots.current[i]; if (g) { g.position.set(b.x, b.y, b.z); g.rotation.y = b.yaw; g.visible = b.alive && Math.abs(b.x - p.x) + Math.abs(b.z - p.z) < 90; } });
+    s.bots.forEach((b, i) => { const g = bots.current[i]; if (g) { if (b.remote && g.position.distanceToSquared(new THREE.Vector3(b.x, b.y, b.z)) < 100) g.position.lerp(new THREE.Vector3(b.x, b.y, b.z), 1 - Math.exp(-12 * dt)); else g.position.set(b.x, b.y, b.z); g.rotation.y = b.yaw; g.visible = b.alive && Math.abs(b.x - p.x) + Math.abs(b.z - p.z) < 90; } });
     const bm = bullets.current;
     if (bm) { s.bullets.forEach((b, i) => { dummy.position.set(b.x, b.y, b.z); dummy.rotation.set(0, Math.atan2(b.vx, b.vz), 0); dummy.scale.setScalar(b.active ? 1 : 0); dummy.updateMatrix(); bm.setMatrixAt(i, dummy.matrix); }); bm.instanceMatrix.needsUpdate = true; }
     const meshes: [THREE.InstancedMesh | null, PieceKind][] = [[walls.current, "wall"], [floors.current, "floor"], [ramps.current, "ramp"]];
@@ -347,7 +361,7 @@ function ControlSet({ layout, s, canBuild, doBuild, refresh, edit }: { layout: L
               rampTimer.current = window.setInterval(() => doBuild("ramp"), 240);
             } else doBuild(k);
           }}
-          onUp={k === "ramp" ? stopRamp : undefined}>
+          {...(k === "ramp" ? { onUp: stopRamp } : {})}>
           {icon}<span className="text-[8px] font-bold">{name}</span>
         </Btn>))}
       {m("slots", <div className="flex gap-1">
@@ -388,10 +402,18 @@ export default function Game() {
   const { profile, saveSettings } = useAccount();
   const skinColors: Record<string, string> = { peixoto: "#2496d2", gatito: "#e99b36", goldem: "#f5c542", rick: "#36c9a5", esqueleto: "#d7dce5" };
   const skinColor = skinColors[profile?.equippedSkin ?? ""] ?? "#f08a24";
+  const [onlineOpen, setOnlineOpen] = useState(false);
+  const [onlineMatch, setOnlineMatch] = useState<Match | null>(null);
+  const online = useOnlineRoom(profile?.id ?? "", profile?.username ?? "Jogador", (match) => {
+    resetInput(); setOnlineMatch(match); setStarted(true); setOnlineOpen(false);
+  }, () => { setStarted(false); setOnlineMatch(null); });
+  const net = useRef<OnlineRoom | null>(null);
+  net.current = onlineMatch ? online : null;
   const [mode, setMode] = useState<Mode>("normal");
   const [run, setRun] = useState(0);
   const [started, setStarted] = useState(false);
-  const s = useMemo(() => createState(mode), [mode, run]);
+  const s = useMemo(() => onlineMatch ? createOnlineState(onlineMatch, profile?.id ?? "") : createState(mode), [mode, run, onlineMatch, profile?.id]);
+  useEffect(() => { if (onlineMatch) online.attach(s); }, [s, onlineMatch]);
   const [, tick] = useState(0);
   const onHud = useCallback(() => tick((n) => n + 1), []);
   const [layout, setLayout] = useState<Layout>(DEFAULT_LAYOUT);
@@ -417,7 +439,7 @@ export default function Game() {
   useEffect(() => {
     if (!settingsLoaded) return;
     const settings = { performanceMode, showFps, mode, layout };
-    localStorage.setItem(settingsKey(), JSON.stringify(settings));
+    try { localStorage.setItem(settingsKey(), JSON.stringify(settings)); } catch { /* Storage may be disabled. */ }
     const serialized = JSON.stringify(settings);
     if (profile && serialized !== settingsSync.current) {
       settingsSync.current = serialized;
@@ -430,8 +452,11 @@ export default function Game() {
 
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
-      const key = e.key.toLowerCase(); input.keys.add(key); input.touch = false;
-      if (!started) return;
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || settingsOpen || editing || onlineOpen) return;
+      const key = e.key.toLowerCase();
+      if ([" ", "w", "a", "s", "d"].includes(key)) e.preventDefault();
+      input.keys.add(key); input.touch = false;
+      if (!started || e.repeat) return;
       if (key === "r") startReload(s);
       if (key === "q" || key === "z") build(s, "wall");
       if (key === "x") build(s, "floor");
@@ -444,7 +469,7 @@ export default function Game() {
     const mm = (e: MouseEvent) => { if (document.pointerLockElement) { input.yaw -= e.movementX * MOUSE_SENS; input.pitch = Math.max(-0.45, Math.min(0.7, input.pitch + e.movementY * MOUSE_SENS)); } };
     window.addEventListener("keydown", down); window.addEventListener("keyup", up); window.addEventListener("mousemove", mm);
     return () => { window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); window.removeEventListener("mousemove", mm); };
-  }, [s, started]);
+  }, [s, started, settingsOpen, editing, onlineOpen]);
 
   useEffect(() => { if ((!started || s.status !== "playing") && document.pointerLockElement) document.exitPointerLock(); });
 
@@ -452,8 +477,27 @@ export default function Game() {
   const playing = started && s.status === "playing";
   const chest = playing ? nearChest(s) : undefined;
   const canBuild = s.infinite || s.wood >= BUILD_COST;
-  const toLobby = () => { setStarted(false); setRun((n) => n + 1); input.touchFire = false; input.mouseFire = false; };
-  const play = () => { input.yaw = 0; input.pitch = 0.15; setRun((n) => n + 1); setStarted(true); };
+  const toLobby = () => { if (onlineMatch) online.leave(); setStarted(false); setOnlineMatch(null); setRun((n) => n + 1); resetInput(); };
+  const play = () => {
+    if (online.room) online.leave();
+    resetInput(); input.yaw = 0; input.pitch = 0.15; setRun((n) => n + 1); setStarted(true);
+    const root = document.getElementById("game-fullscreen-root");
+    if (root && !document.fullscreenElement) void root.requestFullscreen?.().catch(() => {});
+  };
+  useEffect(() => {
+    const clear = () => { resetInput(); look.current = null; lobbyDrag.current = null; };
+    const hidden = () => { if (document.hidden) clear(); };
+    window.addEventListener("blur", clear); document.addEventListener("visibilitychange", hidden);
+    return () => { clear(); window.removeEventListener("blur", clear); document.removeEventListener("visibilitychange", hidden); };
+  }, []);
+  useEffect(() => { if (editing || settingsOpen) { resetInput(); if (document.pointerLockElement) document.exitPointerLock(); } }, [editing, settingsOpen]);
+  useEffect(() => { window.dispatchEvent(new CustomEvent("game-playing", { detail: started })); }, [started]);
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    const target = window as unknown as { __game?: unknown };
+    target.__game = { state: s, online: { room: online.room, status: online.status }, sim: (seconds: number) => { for (let i = 0; i < Math.min(seconds, 60) * 20; i++) { net.current?.beforeStep(s); step(s, 0.05, input); net.current?.afterStep(s); } onHud(); } };
+    return () => { delete target.__game; };
+  }, [s, online.room, online.status, onHud]);
   const doBuild = (k: PieceKind) => { build(s, k); tick((n) => n + 1); };
   void DIRS;
 
@@ -461,7 +505,7 @@ export default function Game() {
     <div id="game-wrap" className="relative h-dvh w-full select-none touch-none overscroll-none overflow-hidden bg-blue-700 font-sans"
       onPointerDown={(e) => {
         if (!started) { lobbyDrag.current = { id: e.pointerId, x: e.clientX }; return; }
-        if (!playing) return;
+        if (!playing || editing || settingsOpen) return;
         if (e.pointerType === "mouse") { input.touch = false; if (!document.pointerLockElement) e.currentTarget.requestPointerLock?.(); else input.mouseFire = true; return; }
         e.preventDefault();
         input.touch = true;
@@ -476,9 +520,9 @@ export default function Game() {
         l.x = e.clientX; l.y = e.clientY;
       }}
       onPointerUp={(e) => { lobbyDrag.current = null; if (e.pointerType === "mouse") input.mouseFire = false; if (look.current?.id === e.pointerId) look.current = null; if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId); }}
-      onPointerCancel={(e) => { look.current = null; lobbyDrag.current = null; if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId); }}>
+      onPointerCancel={(e) => { resetInput(); look.current = null; lobbyDrag.current = null; if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId); }}>
       <Canvas dpr={performanceMode ? [0.5, 1] : [0.75, 1.5]} gl={{ antialias: false, powerPreference: "high-performance" }} camera={{ fov: 70, near: 0.1, far: 120, position: [0, 3, -5] }}>
-        {started ? <World key={run} s={s} onHud={onHud} cur={s.inv[s.slot] ?? "pickaxe"} performanceMode={performanceMode} skinColor={skinColor} /> : <Lobby yaw={lobbyYaw} skinColor={skinColor} />}
+        {started ? <World key={run} s={s} onHud={onHud} cur={s.inv[s.slot] ?? "pickaxe"} performanceMode={performanceMode} skinColor={skinColor} net={net} paused={editing || settingsOpen} /> : <Lobby yaw={lobbyYaw} skinColor={skinColor} />}
         {showFps && <FpsMonitor onUpdate={setFps} />}
       </Canvas>
       {showFps && started && <div className="pointer-events-none absolute right-3 top-16 z-30 rounded-md bg-black/70 px-2 py-1 font-mono text-xs font-bold text-lime-300">FPS: {fps}</div>}
@@ -498,6 +542,7 @@ export default function Game() {
             ))}
             <button onClick={() => setSettingsOpen(true)} className="rounded-lg border-2 border-white/20 bg-blue-900/60 py-1.5 text-sm font-bold text-white">⚙️ Configurações</button>
             <button onClick={() => setEditing(true)} className="rounded-lg border-2 border-white/20 bg-blue-900/60 py-1.5 text-sm font-bold text-white">🎮 Ajustar botões</button>
+            <Button variant="secondary" onClick={() => setOnlineOpen(true)} className="w-full">🌐 Jogar online</Button>
             <button onClick={play} className="mt-1 rounded-xl bg-yellow-400 py-3 text-2xl font-black text-blue-900 shadow-lg hover:bg-yellow-300 active:scale-95">JOGAR</button>
           </div>
         </>
@@ -508,7 +553,7 @@ export default function Game() {
           <div className="pointer-events-none absolute left-1/2 top-1/2 h-6 w-6 -translate-x-1/2 -translate-y-1/2">
             <div className="absolute left-1/2 top-0 h-full w-0.5 -translate-x-1/2 bg-white/90" /><div className="absolute left-0 top-1/2 h-0.5 w-full -translate-y-1/2 bg-white/90" />
           </div>
-          <div className="absolute inset-x-0 top-0 flex items-start justify-between p-2 text-white">
+          <div className="absolute inset-x-0 top-0 flex items-start justify-between py-2 pl-2 pr-40 text-white">
             <div className="flex items-center gap-2">
               <button onPointerDown={(e) => e.stopPropagation()} onClick={() => setSettingsOpen(true)} className="rounded-lg bg-black/50 px-2 py-1.5 text-xs font-bold">⚙️</button>
               <button onPointerDown={(e) => e.stopPropagation()} onClick={toLobby} className="rounded-lg bg-black/50 px-2 py-1.5 text-xs font-bold">✕ Sair</button>
@@ -555,6 +600,8 @@ export default function Game() {
           </div>
         </div>
       )}
+      {onlineOpen && <OnlinePanel online={online} id={profile?.id ?? ""} onClose={() => setOnlineOpen(false)} />}
+      {!onlineOpen && online.error && <div role="alert" className="absolute bottom-3 left-3 max-w-[50%] bg-game-overlay p-2 text-sm text-game-warning">{online.error}</div>}
       {editing && <LayoutEditor initial={layout} onClose={(l) => { if (l) { setLayout(l); saveLayout(l); } setEditing(false); }} />}
 
       <div className="absolute inset-0 z-50 hidden flex-col items-center justify-center gap-3 bg-blue-900 text-white pointer-coarse:portrait:flex">
